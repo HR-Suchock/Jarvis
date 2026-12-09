@@ -1,0 +1,21 @@
+const make = require('./pc-run'); let bad = 0; const ck = (n, c, x) => { if (!c) { bad++; console.log('FAIL', n, x === undefined ? '' : JSON.stringify(x)); } else console.log('ok  ', n); };
+(async () => {
+  const calls = [];
+  const execFile = (f, a, o, cb) => { calls.push([f, a]); let out = '';
+    if (f === 'ping') out = 'Packets: Sent = 3, Received = 3, Lost = 0 (0% loss)\n Minimum = 9ms, Maximum = 20ms, Average = 12ms';
+    else if (f === 'tasklist') out = '"chrome.exe","1","Console","1","200,000 K"\n"chrome.exe","2","Console","1","100,000 K"\n"code.exe","3","Console","1","50,000 K"';
+    else if (f === 'netsh') out = '    SSID                   : Home\n    Signal                 : 88%';
+    cb(null, out, ''); };
+  const os = { tmpdir: () => '/nowhere', networkInterfaces: () => ({ Wi: [{ family: 'IPv4', internal: false, address: '192.168.0.5' }, { family: 'IPv4', internal: true, address: '127.0.0.1' }] }) };
+  const m = make({ os, fs: require('fs'), path: require('path'), execFile, platform: 'win32' });
+  ck('allowlist only', m.has('ip') && !m.has('format') && !m.has('__proto__') && !m.has('constructor') && !m.has('toString'));
+  ck('danger flags', m.list().filter((x) => x.danger).map((x) => x.key).sort().join() === 'cleantemp,dns,restart,shutdown');
+  let r = await m.exec('ip'); ck('ip', r.ok && r.text === 'Wi: 192.168.0.5', r);
+  r = await m.exec('ping'); ck('ping', /12 ms/.test(r.text) && /0% lost/.test(r.text), r);
+  r = await m.exec('topmem'); ck('topmem sums', /^chrome.exe: 293 MB/.test(r.text), r);
+  r = await m.exec('wifi'); ck('wifi', /Home/.test(r.text) && /88%/.test(r.text), r);
+  r = await m.exec('shutdown'); ck('shutdown fixed args', calls[calls.length - 1][0] === 'shutdown' && calls[calls.length - 1][1].join(' ') === '/s /t 60', calls);
+  r = await m.exec('cleantemp'); ck('cleantemp missing dir is safe', /cannot read/.test(r.text), r);
+  r = await m.exec('rm -rf /'); ck('refuses free text', !r.ok);
+  process.exit(bad ? 1 : 0);
+})();

@@ -107,7 +107,7 @@
     else if (/permission/i.test(m)) els.fix.textContent = 'Location is not allowed yet.';
     else els.fix.textContent = 'Searching for a fix. Go outside or near a window if it takes long.';
   }
-  function stopAll() { act('emstop'); stopStrobe(); morseKind = ''; cur = { s: '', m: 0, t: 0, rs: '', ru: '' }; refresh(); }
+  function stopAll() { try { host.stopSpeak(); host.stopListen && host.stopListen(); } catch (e) { /* */ } setMic(false); syncVoice(); act('emstop'); stopStrobe(); morseKind = ''; cur = { s: '', m: 0, t: 0, rs: '', ru: '' }; refresh(); }
 
   /* ---------------------------------------------------------------- talk to Jarvis (emergency only, AI when online, built-in guide always) */
   var URGENT = /bleed|not breathing|unconscious|choking|chok|heart|chest pain|drown|snake|poison|burn|seizure|fit |stroke|collapse|faint|attack|fire|trapped|accident|overdose|electric/i;
@@ -130,9 +130,14 @@
     var d = say('j', html || esc(spoken).replace(/\n/g, '<br>'));
     if (tag) d.appendChild(h('div', 'em-tag', esc(tag)));
     talking(true); try { host.speak(spoken.length > 700 ? spoken.slice(0, 700) : spoken); } catch (e) { /* ignore */ }
+    setTimeout(syncVoice, 400);
     setTimeout(function () { talking(false); }, Math.min(14000, 1500 + spoken.length * 55));
     return d;
   }
+  var micOn = false, voiceTimer = 0;
+  function setMic(on) { micOn = !!on; if (els.mic) { els.mic.textContent = on ? 'LISTENING' : 'MIC'; els.mic.classList.toggle('sol', on); } if (els.inp) els.inp.placeholder = on ? 'Listening. Speak now.' : 'Tell me what is happening'; }
+  function syncVoice() { var sp = false; try { sp = host.speaking && host.speaking(); } catch (e) { /* */ } if (els.stopv) els.stopv.style.display = sp ? '' : 'none'; if (!sp) talking(false); }
+  function voiceWatch(on) { clearInterval(voiceTimer); if (on) voiceTimer = setInterval(syncVoice, 350); }
   function talking(on) { if (els.orb) els.orb.classList.toggle('talk', !!on); }
 
   function quick(q) {
@@ -179,7 +184,9 @@
 
   /* ---------------------------------------------------------------- survival book */
   function flat() { var o = []; G().book.forEach(function (c) { c.topics.forEach(function (t) { o.push({ c: c, t: t }); }); }); return o; }
+  var bookLv = 'shelf', bookCh = '';
   function shelf() {
+    bookLv = 'shelf'; bookCh = '';
     var b = els.book; b.innerHTML = '';
     var s = h('input', 'em-inp'); s.placeholder = 'Search the book: fire, water, snake, flood…'; s.type = 'search';
     s.addEventListener('input', function () { var v = s.value.trim(); if (v.length < 2) { shelf2(); return; } results(v); });
@@ -201,6 +208,7 @@
   }
   function chapter(id) {
     var c = G().book.filter(function (x) { return x.id === id; })[0]; if (!c) return;
+    bookLv = 'chapter'; bookCh = id;
     var b = els.book; b.innerHTML = '';
     var back = h('button', 'em-btn', 'ALL CHAPTERS'); back.addEventListener('click', function () { shelf(); }); b.appendChild(back);
     var t = h('div', 'em-pg'); t.innerHTML = '<h3>' + esc(c.title.toUpperCase()) + '</h3><div class="em-note">' + esc(c.note) + '</div>'; b.appendChild(t);
@@ -208,7 +216,7 @@
   }
   function openTopic(id, scroll) {
     var list = flat(), i = -1; list.forEach(function (e, k) { if (e.t.id === id) i = k; }); if (i < 0) return;
-    var e = list[i], t = e.t, b = els.book; b.innerHTML = '';
+    var e = list[i], t = e.t, b = els.book; b.innerHTML = ''; bookLv = 'topic'; bookCh = e.c.id;
     var top = h('div', 'em-row'); top.style.marginTop = '0';
     var back = h('button', 'em-btn', 'CHAPTER'); back.addEventListener('click', function () { chapter(e.c.id); });
     var all = h('button', 'em-btn', 'ALL'); all.addEventListener('click', function () { shelf(); });
@@ -266,10 +274,13 @@
 
   /* ---------------------------------------------------------------- build */
   var TABS = [['signals', 'SIGNALS'], ['talk', 'TALK'], ['locate', 'LOCATE'], ['guide', 'GUIDE'], ['radio', 'RADIO'], ['card', 'MY CARD']];
-  function showTab(k) {
+  var tabHist = [];
+  function showTab(k, noPush) {
+    if (!noPush && curTab && curTab !== k) tabHist.push(curTab);
     curTab = k; Object.keys(secs).forEach(function (x) { secs[x].style.display = x === k ? '' : 'none'; });
     Object.keys(tabBtns).forEach(function (x) { tabBtns[x].classList.toggle('on', x === k); });
     try { tabBtns[k].scrollIntoView({ block: 'nearest', inline: 'center' }); } catch (e) { /* */ } P.body.scrollTop = 0;
+    voiceWatch(k === 'talk'); if (k !== 'talk' && micOn) { try { host.stopListen(); } catch (e) { /* */ } setMic(false); }
     if (k === 'talk' && els.chat) els.chat.scrollTop = els.chat.scrollHeight;
   }
   function msg() { var ll = els.fix && els.fix.dataset.ll; return ll ? 'I need help. My location: https://maps.google.com/?q=' + ll : ''; }
@@ -309,9 +320,20 @@
     s = secs.talk; s.appendChild(head('TALK TO JARVIS'));
     els.chat = h('div', 'em-chat'); s.appendChild(els.chat);
     var row = h('div', 'em-row'); els.inp = h('input'); els.inp.placeholder = 'Tell me what is happening'; els.inp.setAttribute('enterkeyhint', 'send');
-    var sb = h('button', 'em-btn sol', 'SEND'); sb.style.width = 'auto';
+    var sb = h('button', 'em-btn sol', 'SEND'); sb.style.width = 'auto'; sb.style.flex = '0 0 auto'; sb.style.minWidth = '72px';
     sb.addEventListener('click', function () { ask(els.inp.value); }); els.inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); ask(els.inp.value); } });
-    row.appendChild(els.inp); row.appendChild(sb); s.appendChild(row);
+    els.mic = h('button', 'em-btn', 'MIC'); els.mic.type = 'button'; els.mic.setAttribute('aria-label', 'Speak your message'); els.mic.style.flex = '0 0 auto'; els.mic.style.width = 'auto'; els.mic.style.minWidth = '64px';
+    els.mic.addEventListener('click', function () {
+      if (micOn) { try { host.stopListen(); } catch (e) { /* */ } setMic(false); return; }
+      try { host.stopSpeak(); } catch (e) { /* */ } talking(false); syncVoice();
+      if (!host.listen) { host.toast('Voice input is not available here. Type your message.', 3000); return; }
+      setMic(true); els.inp.value = '';
+      host.listen({ partial: function (t) { els.inp.value = t; }, done: function (t) { setMic(false); els.inp.value = t; ask(t); }, error: function (m) { setMic(false); host.toast(m, 5000); } });
+    });
+    row.appendChild(els.inp); row.appendChild(els.mic); row.appendChild(sb); s.appendChild(row);
+    els.stopv = h('button', 'em-btn sol', 'STOP VOICE'); els.stopv.type = 'button'; els.stopv.style.cssText = 'display:none;margin-top:8px;width:100%';
+    els.stopv.addEventListener('click', function () { try { host.stopSpeak(); } catch (e) { /* */ } talking(false); syncVoice(); });
+    s.appendChild(els.stopv);
     s.appendChild(note('I only answer emergencies and survival here. With internet and an AI key I think through your exact situation like normal Jarvis. With no internet I answer from the built-in Survival Book.'));
 
     /* LOCATE */
@@ -341,7 +363,7 @@
     card.addEventListener('input', function () { try { host.store.set('emcard', card.value.slice(0, 600)); } catch (e) { /* */ } });
     s.appendChild(card);
     var big = h('button', 'em-btn sol', 'SHOW BIG ON SCREEN'); big.style.marginTop = '8px';
-    big.addEventListener('click', function () { var t = card.value.trim() || 'No details saved yet.'; var o = h('div'); o.style.cssText = 'position:fixed;inset:0;z-index:99998;background:#fff;color:#000;padding:28px 22px;font:600 22px/1.4 sans-serif;white-space:pre-wrap;overflow:auto'; o.textContent = t + '\n\n(tap to close)'; o.addEventListener('click', function () { o.remove(); }); document.body.appendChild(o); });
+    big.addEventListener('click', function () { var t = card.value.trim() || 'No details saved yet.'; var o = h('div'); o.id = 'embig'; o.style.cssText = 'position:fixed;inset:0;z-index:99998;background:#fff;color:#000;padding:28px 22px;font:600 22px/1.4 sans-serif;white-space:pre-wrap;overflow:auto'; o.textContent = t + '\n\n(tap to close)'; o.addEventListener('click', function () { o.remove(); }); document.body.appendChild(o); });
     s.appendChild(big); s.appendChild(note('General guidance only. In real danger, call emergency services.'));
 
     /* always-visible bar */
@@ -361,7 +383,13 @@
   window.JarvisEmergency = {
     init: function (h0) {
       host = h0; P = host.panel; var c = P.close;
-      P.close = function () { stopStrobe(); stopPoll(); try { host.stopSpeak(); } catch (e) { /* */ } c(); };
+      P.back = function () {
+        if (curTab === 'guide' && bookLv === 'topic') { try { host.stopSpeak(); } catch (e) { /* */ } chapter(bookCh); return true; }
+        if (curTab === 'guide' && bookLv === 'chapter') { shelf(); return true; }
+        if (tabHist.length) { showTab(tabHist.pop(), true); return true; }
+        return false;
+      };
+      P.close = function () { tabHist = []; voiceWatch(false); try { host.stopListen && host.stopListen(); } catch (e) { /* */ } setMic(false); stopStrobe(); stopPoll(); try { host.stopSpeak(); } catch (e) { /* */ } c(); };
       return this;
     },
     open: function () {

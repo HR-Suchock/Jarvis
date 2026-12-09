@@ -1,0 +1,20 @@
+const make = require('./pc-tools'); const fs = require('fs'), os = require('os'), path = require('path');
+let bad = 0; const ck = (n, c, x) => { if (!c) { bad++; console.log('FAIL', n, x === undefined ? '' : JSON.stringify(x)); } else console.log('ok  ', n); };
+(async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jt-')); fs.mkdirSync(path.join(root, 'a')); fs.mkdirSync(path.join(root, 'b'));
+  const blob = Buffer.alloc(1.5 * 1048576, 7), other = Buffer.alloc(1.5 * 1048576, 9);
+  fs.writeFileSync(path.join(root, 'a', 'same.bin'), blob); fs.writeFileSync(path.join(root, 'b', 'copy.bin'), blob); fs.writeFileSync(path.join(root, 'b', 'diff.bin'), other);
+  let clipText = 'start'; const cb = { readText: () => clipText, writeText: (t) => { clipText = t; } };
+  const shown = [], trashed = [];
+  const t = make({ fs, path, execFile: (f, a, o, cb2) => cb2(null, '[{"Name":"OneDrive","Command":"C:\\\\x\\\\OneDrive.exe /background","Location":"HKCU"},{"Name":"Calc","Command":"calc.exe","Location":"HKLM"}]'), clipboard: cb, shell: { showItemInFolder: (p) => shown.push(p), trashItem: async (p) => { trashed.push(p); } }, roots: () => [root], platform: 'win32' });
+  const r = await t.dupes(); ck('duplicates found', r.groups.length === 1 && r.groups[0].files.length === 2 && r.waste === blob.length, r);
+  ck('different file not grouped', !r.groups[0].files.some((f) => f.name === 'diff.bin'));
+  ck('reveal only known', t.reveal(r.groups[0].files[0].path) === true && t.reveal('C:\\Windows\\system32\\cmd.exe') === false && shown.length === 1);
+  ck('trash only known', (await t.trash('/etc/passwd')) === false && (await t.trash(r.groups[0].files[1].path)) === true && trashed.length === 1);
+  const b = await t.big(); ck('big none under 50MB', b.files.length === 0);
+  t.clip.start(); clipText = 'hello world'; await new Promise((r) => setTimeout(r, 1800)); clipText = 'AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcd'; await new Promise((r) => setTimeout(r, 1800)); clipText = '4111 1111 1111 1111'; await new Promise((r) => setTimeout(r, 1800));
+  ck('clip recorded and secrets skipped', t.clip.list().length === 1 && t.clip.list()[0].t === 'hello world', t.clip.list());
+  ck('clip copy', t.clip.copy(0) && clipText === 'hello world' && !t.clip.copy(5)); t.clip.stop(); ck('clip clear', t.clip.clear() && t.clip.list().length === 0);
+  const s = await t.startup(); ck('startup parsed', s.ok && s.items.length === 2 && s.items[0].maybe === true && s.items[1].where === 'all users', s);
+  fs.rmSync(root, { recursive: true, force: true }); process.exit(bad ? 1 : 0);
+})();

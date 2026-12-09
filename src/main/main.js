@@ -279,6 +279,11 @@ async function onRemote(cmd) {
     if (recent.length >= 30) return { ok: false, msg: 'Too many commands in a minute — slow down.' };
     recent.push(now);
   }
+  if (cmd.type === 'jsync' || cmd.type === 'jalert') {            // shared to-do/notes and phone alerts: data only, handled by the window
+    const c0 = linkCfg(); if (!c0.enabled) return { ok: false, msg: 'The device link is switched off on the PC.' };
+    if (cmd.type === 'jalert') { try { const o = JSON.parse(cmd.arg || '{}'); notify('Jarvis — phone alert', String(o.t || '').slice(0, 140)); } catch (e) { /* ignore */ } }
+    emit('linkIn', { type: cmd.type, arg: cmd.arg, ok: true, msg: 'ok' }); return { ok: true, msg: 'ok' };
+  }
   const tier = TIERS[cmd.type];
   if (!tier) return { ok: false, msg: 'I cannot do “' + cmd.type.slice(0, 30) + '” on the PC.' };
   if (!c.enabled) return { ok: false, msg: 'The device link is switched off on the PC.' };
@@ -416,6 +421,42 @@ function wireIpc() {
     if (disk && disk.total > 0) { o.stoPct = Math.round(100 - disk.free * 100 / disk.total); o.stoFreeGB = Math.round(disk.free / 1.0737418e8) / 10; o.stoTotalGB = Math.round(disk.total / 1.0737418e8) / 10; }
     e.returnValue = JSON.stringify(o);
   });
+  /* read-only file search by name in the usual personal folders; light on a weak PC (depth, count and time capped) */
+  const runMode = require('./pc-run')({ os, fs, path, execFile: require('child_process').execFile, platform: process.platform });
+  handle('pc:run', (e, k) => runMode.exec(k));
+  const pcTools = require('./pc-tools')({ fs, path, execFile: require('child_process').execFile, clipboard, shell, platform: process.platform,
+    roots: () => ['desktop', 'documents', 'downloads', 'pictures', 'videos', 'music'].map((n) => { try { return app.getPath(n); } catch (x) { return ''; } }).filter(Boolean) });
+  handle('pc:clip', (e, op, i) => { const c = pcTools.clip; if (op === 'on') { c.start(); return true; } if (op === 'off') { c.stop(); return true; } if (op === 'list') return { on: c.on(), items: c.list() }; if (op === 'clear') return c.clear(); if (op === 'copy') return c.copy(i); return false; });
+  handle('pc:big', () => pcTools.big());
+  handle('pc:dupes', () => pcTools.dupes());
+  handle('pc:reveal', (e, p) => pcTools.reveal(String(p || '')));
+  handle('pc:trash', (e, p) => pcTools.trash(String(p || '')));
+  handle('pc:startup', () => pcTools.startup());
+  handle('pc:startupset', () => { pcTools.openStartupSettings(); return true; });
+  let foundPaths = new Set();
+  handle('pc:findfiles', (e, q) => new Promise((res) => {
+    q = String(q || '').trim().toLowerCase().slice(0, 60);
+    if (q.length < 2) return res([]);
+    const roots = ['desktop', 'documents', 'downloads', 'pictures', 'videos', 'music'].map((n) => { try { return app.getPath(n); } catch (x) { return ''; } }).filter(Boolean);
+    const out = [], t0 = Date.now(); let seen = 0;
+    const walk = (dir, depth) => {
+      if (out.length >= 8 || depth > 4 || seen > 6000 || Date.now() - t0 > 2500) return;
+      let list; try { list = fs.readdirSync(dir, { withFileTypes: true }); } catch (x) { return; }
+      for (const d of list) {
+        if (out.length >= 8 || ++seen > 6000 || Date.now() - t0 > 2500) return;
+        if (d.name[0] === '.' || d.name === 'node_modules' || d.name === '$RECYCLE.BIN') continue;
+        const full = path.join(dir, d.name);
+        if (d.name.toLowerCase().includes(q)) out.push({ name: d.name, dir: path.basename(dir), path: full, folder: d.isDirectory() });
+        if (d.isDirectory() && !d.isSymbolicLink()) walk(full, depth + 1);
+      }
+    };
+    roots.forEach((r) => walk(r, 0));
+    foundPaths = new Set(out.map((x) => x.path)); res(out);
+  }));
+  handle('pc:openfound', (e, p) => new Promise((res) => {
+    if (typeof p !== 'string' || !foundPaths.has(p)) return res(false);
+    shell.openPath(p).then((err) => res(!err), () => res(false));
+  }));
   handle('pc:procs', () => new Promise((res) => {
     if (process.platform !== 'win32') return res([]);
     require('child_process').execFile('tasklist', ['/FO', 'CSV', '/NH'], { windowsHide: true, timeout: 8000, maxBuffer: 4 * 1024 * 1024 }, (err, out) => res(err ? [] : require('./ball').parseTasklist(out).slice(0, 5)));
