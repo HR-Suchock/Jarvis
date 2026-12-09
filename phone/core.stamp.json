@@ -2,11 +2,11 @@
  "owner": "HR SUCHOCK",
  "core": "CEREBRO CORE",
  "project": "Jarvis",
- "version": "1.41.0",
- "date": "2026-11-24",
- "tree": "0f297359361b48d1a35eed6fa676d0004121fcc4044b3182d0ceef1d029699a5",
- "files": 77,
- "sig": "e19a8cc4d58187738166faa1c36ee801ec22f6c89ecdd3118242e090d385245cb764fc449f40f2406fc39d8e02612e06ab32efe8efea6a288c644e2f1838030a",
- "code": "CRB-2458-756F",
- "display": "HR SUCHOCK · CEREBRO CORE · JARVIS · v1.41.0 · CRB-2458-756F"
+ "version": "1.47.1",
+ "date": "2026-12-09",
+ "tree": "3341b5ded12c2a603299c03df4873ae26256890f56adfc82c39c56cd69c5a46c",
+ "files": 108,
+ "sig": "6e5b5a144e9b763b6db405f08a7b847f0d13f85d4bcee29cbad0118ca34d01bc8351ac9f033b52aaf44b84a4b4a872db76469df4c98da6c3ddd8bb494f62cd5c",
+ "code": "CRB-3845-FC75",
+ "display": "HR SUCHOCK · CEREBRO CORE · JARVIS · v1.47.1 · CRB-3845-FC75"
 }
