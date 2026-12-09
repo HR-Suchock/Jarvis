@@ -28,6 +28,7 @@ public class JarvisWidget extends AppWidgetProvider {
     static void refresh(Context c) {
         try {
             JarvisWidgetSmall.refresh(c);
+            JarvisOrbWidget.refresh(c);
         } catch (Throwable ignored) {
         }
         try {
@@ -173,7 +174,7 @@ public class JarvisWidget extends AppWidgetProvider {
             AppWidgetManager mgr = AppWidgetManager.getInstance(app);
             int[] a = mgr.getAppWidgetIds(new ComponentName(app, JarvisWidget.class));
             int[] b = mgr.getAppWidgetIds(new ComponentName(app, JarvisWidgetSmall.class));
-            return (a != null && a.length > 0) || (b != null && b.length > 0);
+            return (a != null && a.length > 0) || (b != null && b.length > 0) || JarvisOrbWidget.any(c);
         } catch (Throwable t) {
             return false;
         }

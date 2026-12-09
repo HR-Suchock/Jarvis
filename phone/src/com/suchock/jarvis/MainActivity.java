@@ -36,6 +36,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().setStatusBarColor(Color.BLACK);
+        try { FocusMode.check(this); } catch (Throwable ignored) { }
         getWindow().setNavigationBarColor(Color.BLACK);
 
         FrameLayout root = new FrameLayout(this);

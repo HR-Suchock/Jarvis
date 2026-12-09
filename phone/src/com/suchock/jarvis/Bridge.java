@@ -164,6 +164,12 @@ public final class Bridge implements Voice.Emitter {
     }
 
     @JavascriptInterface
+    public void listen2(String lang, boolean offline) {
+        if (!ok()) return;
+        voice.listen(lang, offline);
+    }
+
+    @JavascriptInterface
     public void stopListening() {
         voice.stopListening();
     }
@@ -365,7 +371,35 @@ public final class Bridge implements Voice.Emitter {
         });
     }
 
+    /** Camera + microphone for the locked-screen video recorder. */
+    @JavascriptInterface
+    public void requestCamera() {
+        if (!ok()) return;
+        act.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                act.requestPermissions(new String[]{Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO}, REQ_PERMS);
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public boolean cameraReady() {
+        return ok() && granted(Manifest.permission.CAMERA) && granted(Manifest.permission.RECORD_AUDIO);
+    }
+
+    /** Small facts for the orb widget (task count, spend today, focus state). JSON text, kept on the phone. */
+    @JavascriptInterface
+    public void widgetInfo(String json) {
+        JarvisOrbWidget.save(act, json);
+    }
+
     /** Calendar (read-only). Returns {"perm":bool,"events":[...]} */
+    @JavascriptInterface
+    public boolean calendarCanWrite() {
+        return ok() && CalendarHelper.canWrite(act.getApplicationContext());
+    }
+
     @JavascriptInterface
     public String calendarEvents(int days) {
         if (!ok()) return "{\"perm\":false,\"events\":[]}";
@@ -420,7 +454,7 @@ public final class Bridge implements Voice.Emitter {
         act.runOnUiThread(new Runnable() {
             @Override
             public void run() {
-                act.requestPermissions(new String[]{"android.permission.READ_CALENDAR"}, REQ_PERMS);
+                act.requestPermissions(new String[]{"android.permission.READ_CALENDAR", "android.permission.WRITE_CALENDAR"}, REQ_PERMS);
             }
         });
     }
@@ -1143,7 +1177,7 @@ public final class Bridge implements Voice.Emitter {
 
     @JavascriptInterface
     public String appInfo() {
-        return "{\"version\":\"1.41.0\",\"sdk\":" + android.os.Build.VERSION.SDK_INT + "}";
+        return "{\"version\":\"1.47.1\",\"sdk\":" + android.os.Build.VERSION.SDK_INT + "}";
     }
 }
 // CRB-MARK 6e321f954dcd

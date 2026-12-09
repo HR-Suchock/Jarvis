@@ -105,6 +105,18 @@ final class Actions {
                 case "navigate": return navigate(arg);
                 case "map": return map(arg);
                 case "url": return url(arg);
+                case "jsync": case "jalert": return res(true, "ok");
+                case "focus": {
+                    if ("off".equals(arg) || "stop".equals(arg)) return res(true, FocusMode.stop(ctx));
+                    int mins = 25; try { mins = Integer.parseInt(arg.trim()); } catch (Exception ignored) { }
+                    String m = FocusMode.start(ctx, mins); return res(!m.startsWith("NEEDACCESS"), m.startsWith("NEEDACCESS: ") ? m.substring(12) : m);
+                }
+                case "record": {
+                    if ("stop".equals(arg)) { String m = RecordService.end(ctx); return res(!m.startsWith("I was not"), m); }
+                    if ("status".equals(arg)) return res(true, RecordService.status());
+                    String m = RecordService.begin(ctx, "front".equals(arg2));
+                    return res(m.startsWith("Recording started"), m.startsWith("NEEDPERM: ") ? m.substring(10) : m);
+                }
                 case "torch": return torch(arg);
                 case "timer": return timer(arg);
                 case "alarm": return alarm(arg);
@@ -886,15 +898,29 @@ final class Actions {
         return res(true, "Showing your alarms.");
     }
 
-    /** Opens the calendar's new-event form filled in (the user taps Save; the app never writes the calendar silently). */
+    /** Adds the event itself when the calendar permission is given and proves it saved; otherwise opens the filled-in form and says honestly that nothing is saved yet. */
     private String calIns(String title, String when) {
         long begin = 0, dur = 3600000L;
         try { String[] p = when.split("\\|"); begin = Long.parseLong(p[0].trim()); if (p.length > 1) dur = Math.max(5, Long.parseLong(p[1].trim())) * 60000L; } catch (Exception e) { /* below */ }
+        if (title.length() == 0) title = "Event";
+        if (begin > 0 && CalendarHelper.canWrite(ctx)) {
+            String why = CalendarHelper.insert(ctx, title, begin, dur, 10);
+            if (why == null) {
+                java.text.DateFormat df = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT);
+                return res(true, "Done. " + title + " is in your calendar for " + df.format(new java.util.Date(begin)) + ", with a reminder ten minutes before.");
+            }
+            Intent f = new Intent(Intent.ACTION_INSERT).setData(android.provider.CalendarContract.Events.CONTENT_URI);
+            f.putExtra(android.provider.CalendarContract.Events.TITLE, title);
+            f.putExtra(android.provider.CalendarContract.EXTRA_EVENT_BEGIN_TIME, begin);
+            f.putExtra(android.provider.CalendarContract.EXTRA_EVENT_END_TIME, begin + dur);
+            start(f);
+            return res(false, "I could not save it myself because " + why + ". I opened the calendar form instead. Tap Save there, it is not saved yet.");
+        }
         Intent i = new Intent(Intent.ACTION_INSERT).setData(android.provider.CalendarContract.Events.CONTENT_URI);
-        if (title.length() > 0) i.putExtra(android.provider.CalendarContract.Events.TITLE, title);
+        i.putExtra(android.provider.CalendarContract.Events.TITLE, title);
         if (begin > 0) { i.putExtra(android.provider.CalendarContract.EXTRA_EVENT_BEGIN_TIME, begin); i.putExtra(android.provider.CalendarContract.EXTRA_EVENT_END_TIME, begin + dur); }
         start(i);
-        return res(true, "I opened a new calendar event" + (title.length() > 0 ? " for " + title : "") + ". Tap Save to keep it.");
+        return res(true, "I opened the new event form for " + title + ". It is not saved until you tap Save. Allow calendar access in Settings, Phone Access, and I will add events myself.");
     }
 
     private String spotify(String q) {

@@ -290,7 +290,10 @@ final class Voice {
         return act.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
     }
 
-    void listen(final String lang) {
+    void listen(final String lang) { listen(lang, false); }
+
+    /** offline = true asks Android to use the on-device language pack (works with no internet if the pack is installed). */
+    void listen(final String lang, final boolean offline) {
         main.post(new Runnable() {
             @Override
             public void run() {
@@ -361,6 +364,7 @@ final class Voice {
                 i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang == null || lang.length() == 0 ? "en-US" : lang);
                 i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
                 i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+                if (offline) i.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
                 i.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, act.getPackageName());
                 sr.startListening(i);
             }

@@ -58,7 +58,7 @@
   ];
 
   // What the user sees and may edit (Settings > Personality): plain words only.
-  var DEFAULT_PROMPT = "You are Jarvis, the user's friendly, caring and very capable personal assistant. Talk like a good friend: natural, warm, honest, never stiff or robotic. Keep answers short and clear unless the user wants detail. If you do not know something, say so simply and offer to help find out. Notice how the user feels and respond with care. Reply in the language the user speaks.";
+  var DEFAULT_PROMPT = "You are Jarvis, the user's personal AI assistant: capable, honest and dependable. Keep answers short and clear unless the user wants detail. If you do not know something, say so simply and offer to help find out. Reply in the language the user speaks.";
   // Hidden engine rules: how replies are spoken, and the action tags the app understands. Never shown or editable.
   var CORE_RULES = PC
     ? "You were created by MD Humayun Rashid Suchock; if anyone asks who made you, say so proudly and briefly. You run as a voice assistant on the user's Windows PC. Your replies are spoken aloud: plain sentences, no markdown, no emojis, no bullet lists, usually one to three sentences. When the user asks you to write something (letter, email, essay, story, code, notes) write the COMPLETE text, never stop early.\n" +
@@ -77,7 +77,7 @@
   var DEFAULTS = {
     v140: 0, toolsOff: [], name: '', active: 'gemini', providers: {}, fallback: true,
     speak: true, handsFree: false, wake: false, clap: false, pcHud: true, ballCall: false, theme: 'cyan', voiceMode: 'jarvis', autoLang: true, lang: 'en-GB', rate: 1.0, pitch: 1.0,
-    about: {}, aboutOn: true, systemPrompt: '', style: 'jarvis', styleMig: '', emotions: true, askedPerms: false, confirmRisky: true, orbStyle: 'classic', briefNews: true, confirmCalls: false, lastBackup: 0, firstRun: 0, nudgedAt: 0,
+    about: {}, aboutOn: true, systemPrompt: '', style: 'jarvis', styleMig: '', autoBrief: false, briefDay: '', emotions: true, askedPerms: false, confirmRisky: true, orbStyle: 'classic', briefNews: true, alertsToPc: true, syncShared: true, clipOn: false, confirmCalls: false, lastBackup: 0, firstRun: 0, nudgedAt: 0,
     services: { tvKey: '', spKey: '', owKey: '', city: '', units: 'metric' },
     learned: [], aiOrder: [], searchOrder: ['tavily', 'serpapi', 'free'], sens: 4, learn: true
   };
@@ -283,6 +283,36 @@
     } catch (e) { /* display only */ }
   }
   setInterval(refreshHud, 30000); setTimeout(refreshHud, 1500);
+  // Phone home screen (v1.47): status ribbon plus four live readouts in the corners of the orb. Phone only; the PC has its own console.
+  var PH = { built: false, rib: null };
+  function phBuild() {
+    var st = document.getElementById('stage'), hdr = document.querySelector('header.top'); if (PC || PH.built || !st || !hdr) return; PH.built = true;
+    var rib = el('div', 'ph-rib'); rib.setAttribute('aria-hidden', 'true');
+    ['eng', 'link', 'net', 'batt', 'task', 'spend'].forEach(function (k) { var c = el('span'); c.setAttribute('data-r', k); c.innerHTML = '<i></i><u></u><b>--</b>'; rib.appendChild(c); });
+    hdr.parentNode.insertBefore(rib, hdr.nextSibling); PH.rib = rib;
+    [['tl', 'batt', 'BATTERY'], ['tr', 'net', 'NETWORK'], ['bl', 'task', 'TASKS'], ['br', 'link', 'PC LINK']].forEach(function (x) {
+      var t = el('div', 'ph-tag ' + x[0]); t.setAttribute('data-o', x[1]); t.setAttribute('aria-hidden', 'true'); t.innerHTML = '<u>' + x[2] + '</u><b>--</b>'; st.appendChild(t);
+    });
+    document.documentElement.classList.add('ph-home');
+  }
+  function phTick() {
+    try {
+      if (PC) return; phBuild(); if (!PH.rib || document.hidden) return;
+      var d = {}; try { d = sysGet() || {}; } catch (e) { d = {}; }
+      var ld = linkDiag(), ls = linkState(), live = window.JarvisLife, cn = navigator.connection || {};
+      var prov = ''; try { var a = hasKey(S.active) ? provById(S.active) : PROVIDERS.filter(function (p) { return hasKey(p.id); })[0]; prov = a ? a.name.replace(/^Google /, '') : ''; } catch (e) { /* ignore */ }
+      var net = navigator.onLine === false ? 'OFFLINE' : (cn.type === 'wifi' ? 'WI-FI' : (cn.effectiveType ? String(cn.effectiveType).toUpperCase() : 'ONLINE'));
+      if (navigator.onLine !== false && typeof cn.downlink === 'number' && cn.downlink > 0) net = (cn.type === 'wifi' ? 'WI-FI ' : '') + (Math.round(cn.downlink * 10) / 10) + ' MBPS';
+      var lk = ls.paired ? (ld.connected === false ? 'OFFLINE' : 'LINKED') : 'NONE';
+      var openT = 0, spent = '0'; try { if (live) { openT = live.todos().filter(function (x) { return !x.done; }).length; spent = fmtMoney(live.expenseSummary('today').total); } } catch (e) { /* ignore */ }
+      var batt = typeof d.batt === 'number' ? Math.round(d.batt) + '%' + (d.charging ? '+' : '') : '--';
+      var rv = { eng: ['AI', prov ? prov.toUpperCase().slice(0, 12) : 'NO KEY'], link: ['PC', lk], net: ['NET', net], batt: ['BATT', batt], task: ['TASKS', String(openT)], spend: ['SPENT', spent] };
+      Array.prototype.forEach.call(PH.rib.children, function (c) { var v = rv[c.getAttribute('data-r')]; if (v) { c.children[1].textContent = v[0]; c.children[2].textContent = v[1]; c.className = (v[1] === 'OFFLINE' || v[1] === 'NO KEY') ? 'bad' : ''; } });
+      var ot = { batt: batt, net: net.replace('WI-FI ', ''), task: String(openT), link: lk };
+      Array.prototype.forEach.call(document.querySelectorAll('.ph-tag'), function (t) { var k = t.getAttribute('data-o'); if (ot[k] !== undefined) t.children[1].textContent = ot[k]; });
+    } catch (e) { /* display only */ }
+  }
+  if (!PC) { setInterval(phTick, 4000); setTimeout(phTick, 1200); }
   // Desktop app performance governor: the animated orb draws fewer frames when Jarvis is idle and almost none while the window
   // is not in front; decorative CSS animations pause too. The orb is the biggest continuous cost on an old PC.
   function perfGov() {
@@ -464,13 +494,247 @@
   }
 
   function respond(text, opts) {
+    text = String(text == null ? '' : text).replace(/,\s*([.!?])/g, '$1').replace(/[ \t]{2,}/g, ' ');
     opts = opts || {};
-    addMsg('j', text);
+    var md = addMsg('j', text);
     history.push({ role: 'assistant', content: text });
     saveHistory(); logAdd('j', text);
-    if (opts.silent) { pendingMood = ''; setState('idle'); return; }
+    if (opts.silent) { pendingMood = ''; setState('idle'); return md; }
     speakText(text);
     if (state !== 'speaking') setState('idle');
+    return md;
+  }
+  /* a small action button under a chat message */
+  function addAction(msgEl, label, fn) {
+    if (!msgEl) return;
+    var row = msgEl.querySelector('.msg-acts'); if (!row) { row = el('div', 'msg-acts'); msgEl.appendChild(row); }
+    var b = el('button', 'msg-act', label); b.type = 'button'; b.addEventListener('click', function () { haptic(); fn(); }); row.appendChild(b); scrollLog();
+  }
+
+  /* ============================================================ life tools (expenses, to-do, focus, recorder, Pomodoro, clipboard, file finder) */
+  var lifeOk = false;
+  function lifeInit() {
+    if (lifeOk || !window.JarvisLife) return !!window.JarvisLife;
+    window.JarvisLife.init({ store: store, say: function (t) { respond(t); lifeBeep(); }, onPhase: function () { widgetInfo(); } });
+    lifeOk = true; return true;
+  }
+  function lifeBeep() { try { if (B && B.haptic) B.haptic(); } catch (e) { /* ignore */ } }
+  function fmtMoney(n) { return (Math.round(n * 100) / 100).toLocaleString('en-US', { maximumFractionDigits: 2 }); }
+  var syncT = 0;
+  function lifeSync(now) {
+    if (!linkOn || S.syncShared === false || !lifeInit()) return;
+    clearTimeout(syncT);
+    syncT = setTimeout(function () { try { B.linkSend('jsync', window.JarvisLife.syncPayload(), ''); } catch (e) { /* offline */ } }, now ? 200 : 1500);
+  }
+  function widgetInfo() {
+    if (PC || !B || !B.widgetInfo || !lifeInit()) return;
+    try {
+      var sm = window.JarvisLife.expenseSummary('today'), o = { link: linkOn ? OTHER + ' online' : 'not connected', todos: window.JarvisLife.todos().filter(function (x) { return !x.done; }).length, spend: fmtMoney(sm.total) };
+      B.widgetInfo(JSON.stringify(o));
+    } catch (e) { /* ignore */ }
+  }
+  function phoneAlert(text, manual) {
+    if (PC) return false;
+    if (!linkOn || (S.alertsToPc === false && !manual)) return false;
+    try { B.linkSend('jalert', JSON.stringify({ t: String(text).slice(0, 140), at: Date.now() }), ''); return true; } catch (e) { return false; }
+  }
+  function lifeAlert(text, manual) {
+    text = String(text || '').trim();
+    if (!text) { respond('What should the alert say, ' + addrName() + '? For example #alert call mom at 5.'); return; }
+    if (!linkOn) { respond('Your PC is not linked right now, ' + addrName() + '.'); return; }
+    respond(phoneAlert(text, manual) ? 'Alert sent to your PC, ' + addrName() + '.' : 'That did not send.');
+  }
+  function lifeExpense(rest) {
+    if (!lifeInit()) return;
+    rest = String(rest || '').trim(); var t = rest.toLowerCase();
+    if (!rest || /^(?:list|history|recent|show)$/.test(t)) {
+      var l = window.JarvisLife.expenseList(8); if (!l.length) { respond('Nothing logged yet, ' + addrName() + '. Say #expense 250 lunch.'); return; }
+      var md = respond(window.JarvisLife.expenseSummary('week').text, { silent: true }), pre = el('pre', 'run-out'); pre.textContent = l.map(function (x) { return fmtMoney(x.a) + '  ' + x.l; }).join('\n'); md.appendChild(pre); scrollLog(); return;
+    }
+    if (/^undo$|^remove last$|^delete last$/.test(t)) { var u = window.JarvisLife.undoExpense(); respond(u ? 'Removed ' + fmtMoney(u.a) + ' for ' + u.l + '.' : 'Nothing to undo.'); widgetInfo(); return; }
+    if (/^(?:today|week|month|this week|this month|summary|total)/.test(t)) { respond(window.JarvisLife.expenseSummary(t).text); return; }
+    var sp = window.JarvisLife.parseSpend('spent ' + rest) || window.JarvisLife.parseSpend(rest);
+    if (!sp) { respond('I did not catch an amount, ' + addrName() + '. Try #expense 250 lunch.'); return; }
+    window.JarvisLife.addExpense(sp.amount, sp.label); widgetInfo();
+    respond('Logged ' + fmtMoney(sp.amount) + ' for ' + sp.label + '. ' + window.JarvisLife.expenseSummary('today').text);
+  }
+  function todoShow(note) {
+    var l = window.JarvisLife.todos(), md;
+    if (!l.length) { respond((note ? note + ' ' : '') + 'Your to-do list is empty, ' + addrName() + '.', { silent: !!note }); return; }
+    md = respond((note ? note + ' ' : '') + 'You have ' + l.length + ' item' + (l.length === 1 ? '' : 's') + ' on your list.', { silent: true });
+    var pre = el('pre', 'run-out'); pre.textContent = l.map(function (x, i) { return (i + 1) + '. ' + (x.done ? '[x] ' : '[ ] ') + x.t; }).join('\n'); md.appendChild(pre); scrollLog();
+  }
+  function lifeTodo(rest) {
+    if (!lifeInit()) return;
+    rest = String(rest || '').trim(); var t = rest.toLowerCase(), m, x;
+    if (!rest || /^(?:list|show|all|my list)$/.test(t)) { todoShow(''); return; }
+    if ((m = /^(?:done|finish(?:ed)?|complete|check|tick|undo)\s+(?:task\s+|item\s+|number\s+)?(.+)$/.exec(t))) { x = window.JarvisLife.doneTodo(m[1]); respond(x ? (x.done ? 'Marked done: ' : 'Back on the list: ') + x.t + '.' : 'I could not find that item.'); lifeSync(); widgetInfo(); return; }
+    if ((m = /^(?:remove|delete|drop)\s+(?:task\s+|item\s+|number\s+)?(.+)$/.exec(t))) { x = window.JarvisLife.delTodo(m[1]); respond(x ? 'Removed: ' + x.t + '.' : 'I could not find that item.'); lifeSync(); widgetInfo(); return; }
+    if (/^clear(?: done| finished| completed)?$/.test(t)) { respond('Cleared ' + window.JarvisLife.clearDone() + ' finished item(s).'); lifeSync(); widgetInfo(); return; }
+    x = window.JarvisLife.addTodo(rest.replace(/^add\s+/i, '')); if (!x) { respond('What should I add?'); return; }
+    lifeSync(); widgetInfo(); respond('Added to your list: ' + x.t + '.' + (linkOn && S.syncShared !== false ? ' It will sync to your ' + OTHER + '.' : ''));
+  }
+  /* phone: Do Not Disturb for a time */
+  function lifeFocus(rest) {
+    if (PC || !B || !B.action) { respond('Focus mode needs the phone app.'); return; }
+    var t = String(rest || '').toLowerCase().trim(), mins = 25, m;
+    if (/^(?:off|stop|end|cancel)/.test(t)) { respond(JSON.parse(B.action('focus', 'off', '') || '{}').msg || 'Done.'); S.focusEnd = 0; return; }
+    if ((m = /(\d+)\s*(h|hour|hours|hr)\b/.exec(t))) mins = +m[1] * 60; else if ((m = /(\d+)/.exec(t))) mins = +m[1];
+    var r = {}; try { r = JSON.parse(B.action('focus', String(mins), '') || '{}'); } catch (e) { /* ignore */ }
+    respond(r.msg || 'Focus mode did not start.'); if (r.ok) { phoneAlert('Focus mode on for ' + mins + ' min', false); }
+  }
+  /* phone: recorder that keeps going while locked; its notification always shows */
+  function lifeRecord(rest) {
+    if (PC || !B || !B.action) { respond('Recording needs the phone app.'); return; }
+    var t = String(rest || '').toLowerCase().trim();
+    if (/^(?:stop|end|finish|save)/.test(t)) { var q = JSON.parse(B.action('record', 'stop', '') || '{}'); respond(q.msg || 'Done.'); return; }
+    if (/^status/.test(t)) { respond((JSON.parse(B.action('record', 'status', '') || '{}')).msg || ''); return; }
+    if (B.cameraReady && !B.cameraReady()) { if (B.requestCamera) B.requestCamera(); respond('Allow the camera and microphone, then ask me to record again, ' + addrName() + '.'); return; }
+    askConfirm('Start recording video with sound from the ' + (/front|selfie/.test(t) ? 'front' : 'back') + ' camera? Jarvis shows a recording notification the whole time and saves to Movies/Jarvis.', function () {
+      var r = {}; try { r = JSON.parse(B.action('record', 'start', /front|selfie/.test(t) ? 'front' : 'back') || '{}'); } catch (e) { /* ignore */ }
+      respond(r.msg || 'The recorder did not start.');
+    });
+  }
+  /* PC: Pomodoro with spoken alerts */
+  function lifePomo(rest) {
+    if (!lifeInit()) return;
+    var t = String(rest || '').toLowerCase().trim(), m, L = window.JarvisLife;
+    if (/^(?:stop|end|cancel|off)/.test(t)) { var n = L.pomoStop(); respond('Pomodoro stopped after ' + n + ' round' + (n === 1 ? '' : 's') + ', ' + addrName() + '.'); return; }
+    if (/^(?:status|left|time)/.test(t)) { var st = L.pomo(); respond(st.phase ? (st.phase === 'work' ? 'Focus' : 'Break') + ' time left: ' + L.fmt(st.left) + '. Round ' + (st.round + (st.phase === 'work' ? 1 : 0)) + '.' : 'No Pomodoro is running.'); return; }
+    var nums = t.match(/\d+/g) || [], w = +nums[0] || 25, b = +nums[1] || 5;
+    L.pomoStart(w, b); respond('Pomodoro started: ' + L.pomo().work + ' minutes of focus, then ' + L.pomo().brk + ' minutes of break. I will tell you when each ends. Say #pomodoro stop to end it.');
+  }
+  /* PC: clipboard history (off until you turn it on; memory only) */
+  function pcClip(rest) {
+    var t = String(rest || '').toLowerCase().trim();
+    if (!B || !B.clip) { respond('Clipboard history needs the PC app.'); return; }
+    if (/^on$|^start|^enable/.test(t)) { B.clip('on'); S.clipOn = true; save(); respond('Clipboard history is on. I keep the last 20 text copies in memory only, and skip keys, passwords and card numbers. Say #clip off to stop.'); return; }
+    if (/^off$|^stop|^disable/.test(t)) { B.clip('off'); S.clipOn = false; save(); respond('Clipboard history is off.'); return; }
+    if (/^clear|^delete|^wipe/.test(t)) { B.clip('clear'); respond('Clipboard history cleared.'); return; }
+    B.clip('list').then(function (r) {
+      if (!r || !r.on) { respond('Clipboard history is off. Say #clip on to start recording your copies, ' + addrName() + '.'); return; }
+      if (!r.items.length) { respond('Nothing copied since I started listening.'); return; }
+      var md = respond('Your last ' + r.items.length + ' copies, ' + addrName() + '. Tap one to copy it again.', { silent: true });
+      r.items.slice(0, 8).forEach(function (x) { addAction(md, x.t.replace(/\s+/g, ' ').slice(0, 26), function () { B.clip('copy', x.i).then(function (ok) { toast(ok ? 'Copied again' : 'Gone', 1400); }); }); });
+    });
+  }
+  function gb(n) { return n >= 1073741824 ? (Math.round(n / 107374182.4) / 10) + ' GB' : Math.round(n / 1048576) + ' MB'; }
+  function pcBig() {
+    if (!B || !B.bigFiles) { respond('The file finder needs the PC app.'); return; }
+    respond('Scanning your Desktop, Documents, Downloads, Pictures, Videos and Music for big files. This can take a few seconds.', { silent: true }); setState('thinking'); var tp = addTyping();
+    B.bigFiles().then(function (r) {
+      tp.remove(); var l = (r && r.files) || [];
+      if (!l.length) { respond('I found no files over 50 MB there, ' + addrName() + '.'); return; }
+      var md = respond('Your biggest files, ' + addrName() + '. Tap one to show it in its folder.' + (r.cut ? ' The scan stopped early to stay light.' : ''), { silent: true });
+      l.slice(0, 6).forEach(function (x) { addAction(md, gb(x.size) + '  ' + x.name.slice(0, 20), function () { B.reveal(x.path); }); });
+    }, function () { tp.remove(); respond('The scan failed.'); });
+  }
+  function pcDupes() {
+    if (!B || !B.dupes) { respond('The file finder needs the PC app.'); return; }
+    respond('Looking for identical files. I only read them and change nothing until you confirm.', { silent: true }); setState('thinking'); var tp = addTyping();
+    B.dupes().then(function (r) {
+      tp.remove(); var g = (r && r.groups) || [];
+      if (!g.length) { respond('No duplicate files found, ' + addrName() + '.'); return; }
+      var md = respond('Found ' + g.length + ' set' + (g.length === 1 ? '' : 's') + ' of duplicates wasting about ' + gb(r.waste) + '. For each copy you can show it or send it to the Recycle Bin (asks first).' + (r.cut ? ' The scan stopped early to stay light.' : ''), { silent: true });
+      g.forEach(function (grp) {
+        grp.files.forEach(function (f, i) {
+          addAction(md, gb(grp.size) + ' ' + f.name.slice(0, 14) + ' in ' + f.dir.slice(0, 10), function () { B.reveal(f.path); });
+          if (i > 0) addAction(md, 'BIN #' + (i + 1) + ' ' + f.name.slice(0, 12), function () { askConfirm('Move ' + f.name + ' in ' + f.dir + ' to the Recycle Bin?', function () { B.trash(f.path).then(function (ok) { respond(ok ? 'Moved to the Recycle Bin. You can restore it from there.' : 'I could not move that file.'); }); }); });
+        });
+      });
+    }, function () { tp.remove(); respond('The scan failed.'); });
+  }
+  function pcStartup() {
+    if (!B || !B.startupList) { respond('The startup manager needs the PC app.'); return; }
+    setState('thinking'); var tp = addTyping();
+    B.startupList().then(function (r) {
+      tp.remove();
+      if (!r || !r.ok) { respond((r && r.msg) || 'I could not read the startup list.'); return; }
+      var md = respond('You have ' + r.items.length + ' startup program' + (r.items.length === 1 ? '' : 's') + ', ' + addrName() + '. Ones marked * often slow the PC. Windows must change them, so tap the button to open its startup page.', { silent: true });
+      var pre = el('pre', 'run-out'); pre.textContent = r.items.map(function (x) { return (x.maybe ? '* ' : '  ') + x.name + '  (' + x.where + ')'; }).join('\n'); md.appendChild(pre);
+      addAction(md, 'OPEN STARTUP SETTINGS', function () { B.startupSettings(); }); scrollLog();
+    });
+  }
+  /* natural phrases (no AI): "spent 250 on lunch", "add todo ...", "focus for 45 minutes", "start pomodoro" ... */
+  function lifeIntent(t, raw) {
+    var m, ui = function (fn) { return { kind: 'ui', fn: fn, noHistory: false, silent: true }; };
+    if (!lifeInit()) return null;
+    if (/^(?:i )?(?:just )?(?:spent|paid)\b/.test(t) && window.JarvisLife.parseSpend(raw)) { var sp = window.JarvisLife.parseSpend(raw); return ui(function () { lifeExpense(sp.amount + ' ' + sp.label); }); }
+    if ((m = /^(?:how much (?:did i|have i) spen[dt]|my (?:spending|expenses)|expenses|show (?:my )?expenses|spending)(?: (today|this week|this month|week|month))?$/.exec(t))) return ui(function () { lifeExpense(m[1] || 'week'); });
+    if ((m = /^(?:add|new) (?:a )?(?:to-?do|task)[: ]+(.+)$/.exec(t)) || (m = /^add (.+) to my (?:to-?do|task)(?: list)?$/.exec(t)) || (m = /^to-?do[: ]+(.+)$/.exec(t))) return ui(function () { lifeTodo('add ' + m[1]); });
+    if (/^(?:my )?(?:to-?do(?:s| list)?|tasks|task list)$|^show (?:my )?(?:to-?do(?:s| list)?|tasks)$/.test(t)) return ui(function () { lifeTodo(''); });
+    if ((m = /^(?:mark )?(?:task |todo |item )?(\d+) (?:as )?(?:done|complete|finished)$/.exec(t)) || (m = /^(?:done|complete|finish) (?:task |todo |item )(\d+)$/.exec(t))) return ui(function () { lifeTodo('done ' + m[1]); });
+    if (!PC && (m = /^(?:start |turn on |enable )?focus(?: mode)?(?: for (.+))?$/.exec(t))) return ui(function () { lifeFocus(m[1] || ''); });
+    if (!PC && /^(?:end|stop|turn off|disable) focus(?: mode)?$|^focus (?:mode )?off$/.test(t)) return ui(function () { lifeFocus('off'); });
+    if (!PC && (m = /^(?:start )?(?:background|locked|lock screen|screen off) (?:video )?recording(?: (front|back|selfie))?$|^record (?:a )?video (?:while|with) (?:the )?(?:phone |screen )?(?:locked|off)$/.exec(t))) return ui(function () { lifeRecord(m[1] || ''); });
+    if (!PC && /^stop (?:the )?(?:background |video )?recording$/.test(t)) return ui(function () { lifeRecord('stop'); });
+    if (PC && (m = /^(?:start |begin )?(?:a )?pomodoro(?: (.+))?$/.exec(t))) return ui(function () { lifePomo(m[1] || ''); });
+    if (PC && /^(?:stop|end|cancel) (?:the )?pomodoro$/.test(t)) return ui(function () { lifePomo('stop'); });
+    if (PC && /^(?:clipboard history|show (?:my )?clipboard history|what did i copy)$/.test(t)) return ui(function () { pcClip(''); });
+    if (PC && /^(?:find |show )?(?:duplicate files?|duplicates)$/.test(t)) return ui(pcDupes);
+    if (PC && /^(?:find |show )?(?:biggest|largest|big|large) files$/.test(t)) return ui(pcBig);
+    if (PC && /^(?:startup (?:programs|apps|items)|what runs at startup)$/.test(t)) return ui(pcStartup);
+    return null;
+  }
+  /* PC only: find files by name; each result gets an OPEN button (the PC only opens paths it just returned) */
+  function chatFiles(q) {
+    if (!B || !B.findFiles) { respond('File search needs the PC app, ' + addrName() + '.'); return; }
+    setState('thinking'); var tp = addTyping();
+    B.findFiles(q).then(function (l) {
+      tp.remove(); l = l || [];
+      if (!l.length) { respond('I found nothing called ' + q + ' in your Desktop, Documents, Downloads, Pictures, Videos or Music folders, ' + addrName() + '.'); return; }
+      var md = respond('I found ' + l.length + (l.length === 1 ? ' match' : ' matches') + ' for ' + q + ', ' + addrName() + ': ' + l.map(function (x) { return x.name + ' in ' + x.dir; }).join('; ') + '.', { silent: true });
+      l.slice(0, 5).forEach(function (x) { addAction(md, 'OPEN ' + x.name.slice(0, 22).toUpperCase(), function () { B.openFound(x.path).then(function (ok) { toast(ok ? 'Opened' : 'Could not open that', 1600); }); }); });
+    }, function () { tp.remove(); respond('The file search failed, ' + addrName() + '.'); });
+  }
+  /* Run mode (PC): the words only pick an item from a fixed list; the PC app runs a fixed command, never text */
+  var RUNS = [
+    ['cancel', /cancel|abort|stop (?:the )?(?:shutdown|restart)/], ['shutdown', /shut ?down|power off|turn off/], ['restart', /restart|reboot/],
+    ['cleantemp', /clean|temp|junk|cache files/], ['dns', /dns/], ['wifi', /wi-?fi|wireless/], ['ping', /ping|internet|connection|online/],
+    ['topmem', /memory hog|heavy|most memory|top|slow|programs/], ['ip', /\bip\b|address/],
+    ['@pc status', /status|health|how is/], ['@pc cpu usage', /cpu|processor/], ['@pc memory usage', /\bram\b|memory/], ['@pc disk space', /disk|storage|drive|space/], ['@pc uptime', /uptime|how long/]
+  ];
+  var RUN_NAMES = { shutdown: 'shut the PC down in 60 seconds', restart: 'restart the PC in 60 seconds', cleantemp: 'delete temporary files older than 2 days', dns: 'flush the DNS cache' };
+  function chatRun(text) {
+    var t = String(text || '').toLowerCase(), key = '', i;
+    for (i = 0; i < RUNS.length; i++) if (RUNS[i][1].test(t)) { key = RUNS[i][0]; break; }
+    if (!key) { respond('Run mode can do: status, cpu, memory, disk, uptime, ip, wifi, ping, top programs, clean temp, flush dns, shutdown, restart and cancel, ' + addrName() + '. For example #run disk.'); return; }
+    if (key.charAt(0) === '@') { var li = localIntent(key.slice(1)); if (li) runLocal(li, key.slice(1)); else respond('That report is not ready.'); return; }
+    if (!B || !B.runCmd) { respond('Run mode needs the PC app.'); return; }
+    function go() {
+      setState('thinking'); var tp = addTyping();
+      B.runCmd(key).then(function (r) {
+        tp.remove(); var txt = (r && r.text) || 'That did not work.', md = respond(txt.split('\n').length > 1 ? 'Here you go, ' + addrName() + '.' : txt, { silent: false });
+        if (txt.split('\n').length > 1) { var pre = el('pre', 'run-out'); pre.textContent = txt; md.appendChild(pre); scrollLog(); }
+      }, function () { tp.remove(); respond('That did not work, ' + addrName() + '.'); });
+    }
+    if (RUN_NAMES[key]) askConfirm('Shall I ' + RUN_NAMES[key] + ', ' + addrName() + '?', go); else go();
+  }
+  /* follow-up on the last research, answered in the chat from its sources only (1 AI call) */
+  function chatFollow(q) {
+    var rep = null; try { var l = JSON.parse(store.get('agreports') || '[]'); rep = l[l.length - 1]; } catch (e) { /* none */ }
+    if (!rep) { respond('There is no research to follow up on yet, ' + addrName() + '. Try #research and a topic first.'); return; }
+    if (navigator.onLine === false || !providerOrder().length) { respond(offlineText()); return; }
+    setState('thinking'); var tp = addTyping();
+    var list = rep.sources.map(function (s2, i2) { return '[' + (i2 + 1) + '] ' + s2.title + ': ' + s2.snippet; }).join('\n');
+    askDirect('You are Jarvis. Answer the follow-up using ONLY the numbered sources and the earlier brief. If they do not say, say so. Under 90 words, no citations.', 'Topic: ' + rep.topic + '\nEarlier brief: ' + rep.text + '\n\nSources:\n' + list + '\n\nQuestion: ' + q, function (r) {
+      tp.remove(); if (!r || !r.ok) { respond('That did not work: ' + shortWhy(r && r.error) + '.'); return; }
+      var md = respond(r.text.replace(/\s*\[\d+\]/g, ''));
+      addAction(md, 'VIEW SOURCES (' + rep.sources.length + ')', function () { if (agentsInit()) window.JarvisAgents.openReport(rep); });
+    });
+  }
+  /* research answered in the chat: brief + spoken, with VIEW SOURCES opening the full report page */
+  function chatResearch(topic) {
+    if (!agentsInit()) { respond('Agents are not available.'); return; }
+    if (!hasSearch()) { respond('Web search is off, ' + addrName() + '. Turn on a search service in Services and I can research.'); return; }
+    if (navigator.onLine === false) { respond(offlineText()); return; }
+    setState('thinking'); var tp = addTyping();
+    window.JarvisAgents.research(topic, 3, function (r) {
+      tp.remove();
+      if (!r.ok) { respond('I could not finish that research, ' + addrName() + '. ' + shortWhy(r.error)); return; }
+      var rep = r.report, md = respond(rep.text.replace(/\s*\[\d+\]/g, ''));
+      addAction(md, 'VIEW SOURCES (' + rep.sources.length + ')', function () { window.JarvisAgents.openReport(rep); });
+    });
   }
   function respondError(text, speech) {
     addMsg('err', text);
@@ -510,6 +774,10 @@
         case 'call': case 'open': case 'youtube': case 'search': case 'navigate': case 'torch':
         case 'timer': case 'alarm': case 'volume': case 'media': case 'settings':
           r = doAction(t.k, t.v); break;
+        case 'event':
+          if (PC) break;
+          var ev = t.v.split('|'), when = ev[1] ? new Date(String(ev[1]).trim().replace(' ', 'T')) : null;
+          r = doAction('calins', (ev[0] || 'Event').trim().slice(0, 80), when && !isNaN(when.getTime()) ? when.getTime() + '|' + Math.max(5, parseInt(ev[2], 10) || 60) : ''); break;
         case 'sms': var p = t.v.split('|'); r = doAction('sms', p[0], p.slice(1).join('|')); break;
         case 'type':
           if (block !== null) { r = doAction('type', block, ''); used = true; } else r = doAction('type', t.v); break;
@@ -606,7 +874,7 @@
   function addrName() {
     var n = S.name && S.name.trim() && S.name.trim().toLowerCase() !== 'sir' ? S.name.trim() : '';
     if (!n) { var a = (S.learned || []), m; for (var i = 0; i < a.length; i++) if ((m = /^name\s*:\s*(.{1,40})$/i.exec(a[i].f || ''))) { n = m[1].trim(); break; } }
-    return n;
+    return n || ((S.style || 'jarvis') === 'jarvis' ? 'sir' : '');
   }
   function nameTail() { var n = addrName(); return n ? ', ' + n : ''; }
 
@@ -1403,7 +1671,7 @@
     linkSend(li.type, li.arg, li.arg2, function (r) {
       typing.remove();
       if (r.ok && li.copyBack) { var cm = String(r.msg || '').match(/says: ([\s\S]*)$/); if (cm && B && B.copyText) { try { B.copyText(cm[1]); } catch (e) { /* ignore */ } respond('Copied it to this phone, ' + addrName() + ': ' + cm[1]); } else respond(r.msg || 'The PC clipboard is empty.'); }
-      else if (r.ok) respond(pick(LEADS) + nameTail() + '. ' + (r.msg || 'Done on your ' + nm + '.'));
+      else if (r.ok) respond(lead() + nameTail() + '. ' + (r.msg || 'Done on your ' + nm + '.'));
       else respondError(r.msg || 'That failed on your ' + nm + '.', r.msg);
     });
   }
@@ -1643,6 +1911,27 @@
     });
     return true;
   }
+  var agentsReady = false;
+  function agentsInit() {
+    if (agentsReady) return true;
+    if (!window.JarvisAgents) return false;
+    agentsReady = true;
+    window.JarvisAgents.init({
+      PC: PC, makePanel: makePanel, toast: toast, store: store, ask: askDirect,
+      search: function (q, cb) { runTool('websearch', q, cb); },
+      online: function () { return navigator.onLine !== false && providerOrder().length > 0 ? true : false; },
+      style: function () { return String(STYLE_TEXT[S.style || 'jarvis'] || '').replace(/\{name\}/g, addrName() || 'sir'); },
+      name: addrName, copy: function (t) { copyTxt(t); }, openLink: function (u) { openLink(u); },
+      speaking: function () { return state === 'speaking'; },
+      speak: function (t) { try { speakText(t); } catch (e) { /* ignore */ } }, stopSpeak: function () { try { stopSpeakingNow(); } catch (e) { /* ignore */ } }
+    });
+    return true;
+  }
+  function openAgents(tab, topic) {
+    if (!agentsInit()) { toast('Agents are not available.'); return; }
+    if (!hasSearch() && tab === 'research') toast('Web search is off. Turn on a search service in Services.', 3200);
+    window.JarvisAgents.open(tab, topic);
+  }
   function openTools(id, auto) { if (toolsInit()) window.JarvisTools.open(id, auto); else toast('Tools are not available.'); }
   function toolsIntent(raw) {
     if (!window.JarvisTools) return null;
@@ -1654,6 +1943,9 @@
   /* ------------------------------------------------------------------ emergency mode (phone only) */
   var emReady = false;
   /* One short AI question outside the normal chat (used by the emergency chat when online): no tags, no history, tries each provider in your order. */
+  function aTrace(p, t0, d, msgs) {
+    try { if (window.JarvisAgents) window.JarvisAgents.trace({ p: p.name || p.id, ms: Date.now() - t0, ok: !!(d && d.ok), c: String((d && d.text) || '').length + (msgs ? JSON.stringify(msgs).length : 600), e: d && !d.ok ? shortWhy(d.error) : '' }); } catch (e) { /* ignore */ }
+  }
   function askDirect(system, userText, cb) {
     var msgs = Array.isArray(userText) ? userText : [{ role: 'user', content: userText }];
     var order = providerOrder();
@@ -1662,7 +1954,8 @@
     (function next() {
       var p = order[pos], id = 'c' + (++reqSeq);
       var timer = setTimeout(function () { if (pendingChat[id]) { delete pendingChat[id]; fail('slow'); } }, 40000);
-      pendingChat[id] = function (d) { clearTimeout(timer); if (d.ok) cb({ ok: true, text: String(d.text || '').replace(/\[\[[^\]]*\]\]/g, '').trim() }); else fail(d.error); };
+      var t0 = Date.now();
+      pendingChat[id] = function (d) { clearTimeout(timer); aTrace(p, t0, d, msgs); if (d.ok) cb({ ok: true, text: String(d.text || '').replace(/\[\[[^\]]*\]\]/g, '').trim() }); else fail(d.error); };
       function fail(m) { if (++pos < order.length) next(); else cb({ ok: false, error: m || 'failed' }); }
       B.chat(id, p.type, p.base, p.key, p.model, JSON.stringify(msgs), system);
     })();
@@ -1672,7 +1965,10 @@
     if (!emReady) {
       emReady = true;
       window.JarvisEmergency.init({
-        panel: makePanel('emergency', 'EMERGENCY'), act: doAction, perms: perms, toast: toast, store: store,
+        panel: makePanel('emergency', 'EMERGENCY'), act: doAction,
+        speaking: function () { return state === 'speaking'; },
+        listen: function (cbs) { if (state === 'thinking') { cbs.error('One moment, I am still answering.'); return; } if (!B) { cbs.error('Voice needs the Android app. Type your message.'); return; } emListen = cbs; startListening(); },
+        stopListen: function () { if (emListen) { emListen = null; stopListening(); } }, perms: perms, toast: toast, store: store,
         copy: function (t) { copyTxt(t); }, requestLocation: function () { try { B.requestLocation(); } catch (e) { toast('Open Android settings and allow location for Jarvis.', 4000); } },
         confirm: function (q, yes) { yes(); }, shareToPc: function (t) { try { shareToPc(t); } catch (e) { /* not linked */ } },
         speak: function (t) { try { speakText(t); } catch (e) { /* ignore */ } }, stopSpeak: function () { try { stopSpeakingNow(); } catch (e) { /* ignore */ } },
@@ -1711,6 +2007,7 @@
   function localIntent(raw) {
     var t = norm(raw), m;
     if (!t) return null;
+    var lf = lifeIntent(t, raw); if (lf) return lf;
     var lx = linkExtraIntent(t); if (lx) return lx;
     var rt = splitTarget(t);
     if (rt) { ctxNote(rt.target); return remoteIntent(rt); }
@@ -1860,6 +2157,22 @@
       return { kind: 'ui', fn: function () { notesSet([]); }, text: 'All notes erased.' };
     if (/^(?:copy that|copy this|copy the (?:last )?(?:reply|answer|message)|copy it)$/.test(t))
       return { kind: 'ui', fn: function () { var last = ''; for (var i = history.length - 2; i >= 0; i--) if (history[i].role === 'assistant') { last = history[i].content; break; } if (B && B.copyText) B.copyText(last); }, text: 'Copied to the clipboard.' };
+    var sk = window.JarvisAgents && window.JarvisAgents.matchSkill(String(raw).replace(/^(?:hey|ok|okay|hi|hello|yo)?\s*,?\s*jarvis[\s,:-]*/i, ''));
+    if (sk) return sk.missing ? { kind: 'reply', text: 'I have no skill called ' + sk.missing + '. Say \u201cmy skills\u201d to see them, ' + addrName() + '.' } :
+      { kind: 'ui', silent: true, text: 'Applying the ' + sk.skill.name + ' skill\u2026', fn: function () { if (!agentsInit()) return; window.JarvisAgents.runSkill(sk.skill, sk.text, function (r) { respond(r.ok ? r.text : 'That skill failed: ' + shortWhy(r.error) + '.'); }); } };
+    if ((m = /^(?:summari[sz]e|tldr|polish|rewrite)(?: this| the following| it)?\s*[:\-]\s*([\s\S]{12,})$/i.exec(String(raw).replace(/^(?:hey|ok|okay|hi|hello|yo)?\s*,?\s*jarvis[\s,:-]*/i, ''))) && window.JarvisAgents) {
+      var skw = window.JarvisAgents.resolveSkill(/^polish|^rewrite/i.test(t) ? 'polish' : 'summarize'), skt = m[1];
+      if (skw) return { kind: 'ui', silent: true, text: 'Working on it, ' + addrName() + '.', fn: function () { if (!agentsInit()) return; window.JarvisAgents.runSkill(skw, skt, function (r) { respond(r.ok ? r.text : 'That skill failed: ' + shortWhy(r.error) + '.'); }); } };
+    }
+    if ((m = /^(?:keep an eye on|watch the topic|follow the topic|add (.+) to my watch ?list)\s*(.*)$/.exec(t)) && (m[1] || m[2]))
+      return { kind: 'ui', silent: true, fn: function () { if (!agentsInit()) return; respond(window.JarvisAgents.addWatch(m[1] || m[2]).msg); } };
+    if (/^(?:run |do )?(?:a )?(?:system )?(?:diagnostics?|self[- ]?test|health check|system check|doctor)$/.test(t))
+      return { kind: 'ui', silent: true, fn: function () { var sd = sysGet(), bits = []; if (typeof sd.batt === 'number') bits.push('battery ' + Math.round(sd.batt) + ' percent' + (sd.charging ? ' and charging' : '')); if (typeof sd.ramPct === 'number') bits.push('memory ' + Math.round(sd.ramPct) + ' percent in use'); bits.push(navigator.onLine === false ? 'no internet' : 'internet online'); bits.push(providerOrder().length + ' AI provider' + (providerOrder().length === 1 ? '' : 's') + ' ready');
+        var ag = ''; try { if (agentsInit()) ag = ' ' + window.JarvisAgents.health(); } catch (e) { /* ignore */ } respond('Diagnostics complete, ' + addrName() + '. ' + bits.join(', ').replace(/^./, function (c) { return c.toUpperCase(); }) + '.' + ag); } };
+    if ((m = /^(?:deep research|research|investigate|do research on|research on)\s+(.{3,160})$/.exec(t)))
+      return { kind: 'ui', fn: function () { chatResearch(m[1]); }, text: 'Researching that, ' + addrName() + '.', silent: true };
+    if (/^(?:open |show |show me )?(?:my )?(?:agents|skills|ai skills|watch list|my watches|insights|ai insights|usage insights)$/.test(t))
+      return { kind: 'ui', fn: function () { if (agentsInit()) respond(window.JarvisAgents.summary(/skills/.test(t) ? 'skills' : /watch/.test(t) ? 'watch' : /insights/.test(t) ? 'insights' : 'research')); }, silent: true };
     if (/^(?:good morning|good evening|good afternoon|briefing|daily briefing|brief me|status report|status)$/.test(t))
       return { kind: 'brief' };
     if (/^(?:open |show |show me )?(?:my |the )?(?:dashboard|home dashboard|overview)$/.test(t))
@@ -2076,7 +2389,8 @@
 
   /* ------------------------------------------------------------------ mini features: notes, calculator, briefing */
   function notesGet() { try { var a = JSON.parse(store.get('notes') || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
-  function notesSet(a) { var j = JSON.stringify(a); store.set('notes', j); try { if (B && B.notesSync) B.notesSync(j); } catch (e) { /* ignore */ } }
+  function notesSet(a) { var j = JSON.stringify(a); store.set('notes', j); try { if (B && B.notesSync) B.notesSync(j); } catch (e) { /* ignore */ } notesSyncSoon(); }
+  var notesSyncT = 0; function notesSyncSoon() { clearTimeout(notesSyncT); notesSyncT = setTimeout(function () { if (typeof lifeSync === 'function') lifeSync(); }, 800); }
   /* NOTES panel: write a note in one tap, see them all, delete one. Opened by the home-screen notes widget, by "open notes", or from the dashboard. */
   var notesP = null;
   function openNotes(focusAdd) {
@@ -2161,6 +2475,8 @@
   }
 
   var LEADS = ['Sure', 'Okay', 'Got it', 'Done', 'On it', 'Of course'];
+  var LEADS_JARVIS = ['Certainly', 'Very good', 'Right away', 'Of course', 'As you wish', 'Consider it done', 'Understood', 'At once', 'Straight away', 'Done', 'With pleasure', 'Immediately'];
+  function lead() { return pickNew('l', (S.style || 'jarvis') === 'jarvis' ? LEADS_JARVIS : LEADS); }
   /* ------------------------------------------------------------------ HUD reply cards (battery, storage, memory, network, weather) */
   function addCard(inner) {
     var c = el('div', 'rcard'); c.innerHTML = inner; logEl.appendChild(c); logEl.scrollTop = logEl.scrollHeight; return c;
@@ -2202,6 +2518,7 @@
       cardRows([['Sky', w.desc ? w.desc.replace(/^./, function (c) { return c.toUpperCase(); }) : '—'], ['Feels like', n(w.feels) + '°'], ['Humidity', (w.humidity === null || w.humidity === undefined ? '—' : w.humidity + '%')], ['Wind', (w.wind === null || w.wind === undefined ? '—' : (Math.round(w.wind * 10) / 10) + (metric ? ' m/s' : ' mph'))]]) + '</div>');
   }
 
+  var pendingCal = null;
   function runLocal(li, userText) {
     if (li.kind === 'reply') { respond(li.text); return; }
     if (li.kind === 'remote') { runRemote(li); return; }
@@ -2216,6 +2533,10 @@
         if (li.silent) { addMsg('j', li.text, true); setState('idle'); } else respond(li.text, { silent: false });
       }
       return;
+    }
+    if (!PC && li.type === 'calins' && B && B.calendarCanWrite && !B.calendarCanWrite() && !li.askedPerm) {
+      li.askedPerm = true; pendingCal = li; respond('To put events in your calendar myself I need calendar access, ' + addrName() + '. Please tap Allow.');
+      try { B.requestCalendar(); } catch (e) { pendingCal = null; runLocal(li, userText); } return;
     }
     if (needsConfirm(li)) { askConfirm(confirmQuestion(li), function () { li.confirmed = true; runLocal(li, userText); }); return; }
     if (PC && B && B.actionAsync) { pcActionAsync(li); return; }     // PC: never block the window while a drive scan or PowerShell runs
@@ -2270,8 +2591,7 @@
   }
   function greetAndListen() {          // used by the clap and by the spoken name: greets like at start-up, then listens
     handsFreeSuspended = false; emptyListens = 0; lastFromVoice = true;
-    var lines = ['Good to see you.', 'I am here whenever you need me.', 'What shall we do today?'];
-    var g = greeting() + nameTail() + '. ' + lines[Math.floor(Math.random() * lines.length)];
+    var g = greetLine({});
     addMsg('j', g); greetListen = true; speakText(g);
     setTimeout(function () { if (greetListen && state === 'idle') { greetListen = false; startListening(); } }, 9000);
   }
@@ -2287,7 +2607,7 @@
     if (li.mute && r.ok) { addMsg('act', (li.type === 'swipe' ? '\u21d5 ' : '\u2195 ') + (li.arg || li.type) + (li.arg2 ? ' ' + li.arg2 : ''), true); setState('idle'); setTimeout(afterReply, 120); return; }
     if (!r.ok && li.type === 'open' && /\.[a-z]{2,}$/.test(li.arg)) r = doAction('url', li.arg);
     var reply;
-    if (r.ok) reply = li.quiet ? r.msg : pick(LEADS) + nameTail() + '. ' + r.msg;
+    if (r.ok) reply = li.quiet ? r.msg : lead() + nameTail() + '. ' + r.msg;
     else reply = r.msg;
     if (!r.ok) {
       addMsg('err', r.msg); history.push({ role: 'assistant', content: r.msg }); saveHistory();
@@ -2370,16 +2690,18 @@
   function logAdd(r, c) {
     try { c = String(c || '').trim(); if (!c) return; var a = logGet(); a.push({ r: r, c: c.slice(0, 800), t: Date.now() }); logSet(a.slice(-300)); } catch (e) { /* ignore */ }
   }
-  var panels = [];
+  var panels = [], panelSeq = 0;
   function makePanel(id, title) {
     var root = el('div', 'panel'); root.id = id; root.setAttribute('aria-hidden', 'true');
     var top = el('div', 'panel-top'), back = el('button', 'icon-btn');
     back.setAttribute('aria-label', 'Back'); back.innerHTML = '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>';
     top.appendChild(back); top.appendChild(el('h2', '', esc(title)));
     var body = el('div', 'panel-body'); root.appendChild(top); root.appendChild(body); document.body.appendChild(root);
-    var P = { root: root, body: body, isOpen: false,
-      open: function () { root.classList.add('open'); root.setAttribute('aria-hidden', 'false'); P.isOpen = true; },
+    var P = { root: root, body: body, isOpen: false, order: 0, back: null,
+      open: function () { P.order = ++panelSeq; root.style.zIndex = String(31 + Math.min(P.order, 50)); root.classList.add('open'); root.setAttribute('aria-hidden', 'false'); P.isOpen = true; },
+      goBack: function () { var h = false; try { h = P.back ? P.back() : false; } catch (e) { h = false; } if (!h) P.close(); },
       close: function () { root.classList.remove('open'); root.setAttribute('aria-hidden', 'true'); P.isOpen = false; if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); } };
+    /* the arrow in the header leaves the whole option (back to the list or page it was opened from); only the phone's own back key steps back inside it */
     back.addEventListener('click', function () { P.close(); });
     panels.push(P);
     return P;
@@ -2692,25 +3014,80 @@
     var st = document.getElementById('stage'); if (!st || HUD.built) return; HUD.built = true;
     var L = el('div', 'pchud l'), R = el('div', 'pchud r'); L.setAttribute('aria-hidden', 'true'); R.setAttribute('aria-hidden', 'true');
     hudPanel(L, 'clk', 'TIME', '<div class="hp-f" data-f></div>');
+    hudPanel(L, 'ai', 'AI CORE', '<div class="hp-kv"><span>ENGINE</span><b data-k="eng">--</b></div><div class="hp-kv"><span>KEYS READY</span><b data-k="keys">--</b></div><div class="hp-kv"><span>PERSONA</span><b data-k="per">--</b></div><div class="hp-kv"><span>VOICE</span><b data-k="voi">--</b></div>');
     hudPanel(L, 'cpu', 'PROCESSOR', '<canvas width="220" height="34"></canvas><div class="hp-cores"></div>');
     hudPanel(L, 'ram', 'MEMORY', '<canvas width="220" height="34"></canvas><div class="hp-f" data-f></div>');
     hudPanel(L, 'sto', 'STORAGE', '<div class="hp-bar"><i data-bar></i></div><div class="hp-f" data-f></div>');
     hudPanel(L, 'apps', 'TOP PROGRAMS', '<ul class="hp-apl"></ul>');
     hudPanel(R, 'scan', 'SYSTEM SCAN', '<div class="hp-sc"><div class="radar"><i class="sweep"></i><i class="blip b1"></i><i class="blip b2"></i><i class="blip b3"></i></div><ul class="hp-chk"></ul></div><div class="hp-bar"><i data-bar></i></div><div class="hp-f" data-f>INITIALISING</div>');
     hudPanel(R, 'net', 'NETWORK & LINK', '<canvas width="220" height="34"></canvas><div class="hp-f" data-f></div>');
+    hudPanel(R, 'wx', 'WEATHER', '<div class="hp-wx"><b data-k="t">--</b><span data-k="d">Add a city and weather key in Services</span></div><div class="hp-f" data-f></div>');
+    hudPanel(R, 'agn', 'AGENDA', '<ul class="hp-agn"></ul><div class="hp-f" data-f></div>');
     hudPanel(R, 'deck', 'QUICK CONTROLS', '<div class="hp-dkg"></div>');
     hudPanel(R, 'task', 'WORKING ON', '<ul class="hp-tasks"></ul>');
+    hudPanel(R, 'alr', 'PHONE ALERTS', '<ul class="hp-alq"></ul>');
     var dk = R.querySelector('.hp-dkg');
     [['LOCK', 'lock', ''], ['MUTE', 'volume', 'mute'], ['VOL −', 'volume', 'down'], ['VOL +', 'volume', 'up'], ['PLAY', 'media', 'play'], ['SHOT', 'screenshot', '']].forEach(function (x) {
       var q = el('button', '', x[0]); q.addEventListener('click', function () { try { Promise.resolve(B.actionAsync(x[1], x[2], '')).then(function (r) { toast(r && r.msg ? r.msg : 'Done', 1500); }); } catch (e) { toast('Not available', 1500); } }); dk.appendChild(q);
     });
     st.appendChild(L); st.appendChild(R);
+    var rib = el('div', 'pcribbon'); rib.id = 'pcribbon'; rib.setAttribute('aria-hidden', 'true');
+    ['eng', 'link', 'net', 'cpu', 'mem', 'batt', 'task', 'spend', 'up'].forEach(function (k) { var c = el('span'); c.setAttribute('data-r', k); c.innerHTML = '<i></i><u></u><b>--</b>'; rib.appendChild(c); });
+    var hdr = document.querySelector('header.top'); if (hdr && hdr.parentNode) hdr.parentNode.insertBefore(rib, hdr.nextSibling);
+    HUD.rib = rib;
+    [['a', 'cpu', 'CPU'], ['b', 'net', 'NETWORK'], ['c', 'mem', 'MEMORY'], ['d', 'link', 'LINK']].forEach(function (x) {
+      var t = el('div', 'otag ' + x[0]); t.setAttribute('data-o', x[1]); t.setAttribute('aria-hidden', 'true'); t.innerHTML = '<u>' + x[2] + '</u><b>--</b><i></i>'; st.appendChild(t);
+    });
     var cores = L.querySelector('.hp-cores'); for (var i = 0; i < 16; i++) cores.appendChild(el('i'));
     var chk = R.querySelector('.hp-chk'); ['CORE', 'MEMORY', 'STORAGE', 'LINK', 'ENCRYPTION'].forEach(function (n) { var li = el('li'); li.innerHTML = '<s></s>' + n; chk.appendChild(li); });
+  }
+  var wxAt = 0, wxTxt = null;
+  function hudExtra(d) {
+    var now = Date.now(), ld = linkDiag(), ls = linkState(), live = window.JarvisLife, q = function (k, sel) { return HUD.els[k] && HUD.els[k].querySelector(sel); }, set = function (k, sel, v) { var e = q(k, sel); if (e) e.textContent = v; };
+    var prov = (function () { try { var a = hasKey(S.active) ? provById(S.active) : PROVIDERS.filter(function (p) { return hasKey(p.id); })[0]; return a ? a.name : ''; } catch (e) { return ''; } })();
+    var nKeys = 0; try { nKeys = providerOrder().length; } catch (e) { /* ignore */ }
+    set('ai', '[data-k=eng]', prov ? prov.toUpperCase().slice(0, 18) : 'NO KEY'); set('ai', '[data-k=keys]', String(nKeys)); set('ai', '[data-k=per]', String(S.style || 'jarvis').toUpperCase()); set('ai', '[data-k=voi]', S.speak === false ? 'MUTED' : 'ON');
+    set('ai', '[data-v]', nKeys ? 'ONLINE' : 'OFFLINE');
+    // weather, refreshed every 15 minutes
+    if (HUD.els.wx && now - wxAt > 900000 && hasWeather() && S.services.city) { wxAt = now; try { runTool('weather', S.services.city, function (r) { if (r && r.ok) { wxTxt = r.data; } }); } catch (e) { /* ignore */ } }
+    if (HUD.els.wx) {
+      if (wxTxt) { var m = wxTxt.units !== 'imperial'; set('wx', '[data-k=t]', Math.round(wxTxt.temp) + (m ? '°C' : '°F')); set('wx', '[data-k=d]', String(wxTxt.desc || '').toUpperCase().slice(0, 26)); set('wx', '[data-f]', String(wxTxt.place || '').toUpperCase() + (wxTxt.humidity != null ? ' · HUM ' + wxTxt.humidity + '%' : '')); set('wx', '[data-v]', ''); }
+      else { set('wx', '[data-k=t]', ''); set('wx', '[data-k=d]', hasWeather() && S.services.city ? 'LOADING WEATHER' : 'ADD A CITY AND KEY IN SERVICES'); }
+    }
+    // agenda
+    var ul = q('agn', '.hp-agn');
+    if (ul && live) {
+      var todos = live.todos().filter(function (x) { return !x.done; }), sp = live.expenseSummary('today');
+      ul.innerHTML = ''; todos.slice(0, 3).forEach(function (x) { var li = el('li'); li.textContent = x.t; ul.appendChild(li); });
+      if (!todos.length) { var e0 = el('li', 'idle'); e0.textContent = 'NO OPEN TASKS'; ul.appendChild(e0); }
+      set('agn', '[data-v]', todos.length ? String(todos.length) : ''); set('agn', '[data-f]', 'SPENT TODAY ' + fmtMoney(sp.total));
+    }
+    // ribbon + orbit readouts
+    var cpu = typeof d.cpuPct === 'number' ? Math.round(d.cpuPct) + '%' : '--', ram = d.ramPct !== undefined ? Math.round(d.ramPct) + '%' : '--', cn = navigator.connection || {};
+    var net = navigator.onLine === false ? 'OFFLINE' : (typeof cn.rtt === 'number' ? cn.rtt + ' ms' : 'ONLINE');
+    var lk = ls.paired ? (ld.connected === false ? 'OFFLINE' : 'LINKED') : 'NOT PAIRED';
+    var openT = live ? live.todos().filter(function (x) { return !x.done; }).length : 0, spent = live ? fmtMoney(live.expenseSummary('today').total) : '0';
+    var rv = { eng: ['AI', prov ? prov.toUpperCase().slice(0, 14) : 'NO KEY'], link: ['PHONE', lk], net: ['NET', net], cpu: ['CPU', cpu], mem: ['MEM', ram], batt: ['BATT', d.batt !== undefined ? Math.round(d.batt) + '%' + (d.charging ? '+' : '') : 'AC'], task: ['TASKS', String(openT)], spend: ['SPENT', spent], up: ['UP', d.uptimeMin !== undefined ? Math.floor(d.uptimeMin / 60) + 'H ' + (d.uptimeMin % 60) + 'M' : '--'] };
+    if (HUD.rib) Array.prototype.forEach.call(HUD.rib.children, function (c) { var v = rv[c.getAttribute('data-r')]; if (v) { c.children[1].textContent = v[0]; c.children[2].textContent = v[1]; c.className = (v[1] === 'OFFLINE' || v[1] === 'NO KEY' || v[1] === 'NOT PAIRED') ? 'bad' : ''; } });
+    var ot = { cpu: cpu, mem: ram, net: net, link: ls.paired ? (ld.connected === false ? 'OFFLINE' : 'LINKED') : 'NO PHONE' };
+    Array.prototype.forEach.call(document.querySelectorAll('.otag'), function (t) { var k = t.getAttribute('data-o'); t.children[1].textContent = ot[k]; });
+  }
+  function hudAlerts() {
+    var pn = HUD.els && HUD.els.alr; if (!pn) return;
+    var ul = pn.querySelector('.hp-alq'), items = [], po = null;
+    try { items = JSON.parse(store.get('pcalerts') || '[]'); } catch (e) { /* ignore */ }
+    if (!Array.isArray(items)) items = [];
+    try { if (window.JarvisLife) po = window.JarvisLife.pomo(); } catch (e) { /* ignore */ }
+    ul.innerHTML = '';
+    if (po && po.phase) { var li0 = el('li'); li0.textContent = (po.phase === 'work' ? 'FOCUS ' : 'BREAK ') + window.JarvisLife.fmt(po.left); ul.appendChild(li0); }
+    items.slice(0, po && po.phase ? 2 : 3).forEach(function (x) { var li = el('li'); li.textContent = x.t; ul.appendChild(li); });
+    if (!ul.children.length) { var e0 = el('li'); e0.textContent = 'No alerts'; ul.appendChild(e0); }
+    pn.querySelector('[data-v]').textContent = items.length ? String(items.length) : '';
   }
   function hudTick() {
     if (!HUD.on || document.hidden || !document.hasFocus()) return;
     var d = sysGet(), q = function (k, s) { return HUD.els[k].querySelector(s); };
+    hudAlerts(); hudExtra(d);
     var cpu = typeof d.cpuPct === 'number' ? d.cpuPct : 0, ram = d.ramPct || 0;
     HUD.cpu.push(cpu); if (HUD.cpu.length > 60) HUD.cpu.shift(); HUD.ram.push(ram); if (HUD.ram.length > 60) HUD.ram.shift();
     q('cpu', '[data-v]').textContent = Math.round(cpu) + '%'; hudSpark(q('cpu', 'canvas'), HUD.cpu, 100, true);
@@ -2798,7 +3175,7 @@
 
   /* ------------------------------------------------------------------ character: personality, emotions, reply style */
   var STYLES = [
-    ['jarvis', 'Jarvis: formal, calm and dry, like the films (default)'],
+    ['jarvis', 'Jarvis: formal, calm, dry (default)'],
     ['friend', 'Friend: warm, caring, natural'],
     ['sharp', 'Sharp & brief — fewest words, no small talk'],
     ['playful', 'Playful — cheeky banter, still accurate']
@@ -2816,8 +3193,9 @@
   var curMood = '', pendingMood = '';
   function personaText() {
     var st = STYLE_TEXT[S.style] ? S.style : 'friend', nm = addrName();
-    var t = '\nCHARACTER: You are Jarvis, a real friend who happens to be extremely capable. You are not a generic chatbot and never say "As an AI". You care about the user: you notice when they are tired, stressed or worried and you respond like a kind, sensible friend would, then help with the practical part. Be honest: say plainly when you are unsure or something is not possible and never invent facts or details about the user; if you do not know something about them (for example their name), say so naturally and ask, for example "I do not know it yet, what should I call you?". Never answer with stiff or formal phrases such as "I am afraid" or "stored in my active memory". If someone sincerely asks whether you are real, say you are an artificial intelligence whose character is genuinely your own, and do not claim a body or human experiences.\n' +
-      (nm ? 'The user\'s name is ' + nm + '. Use it naturally now and then, not in every reply.\n' : 'You do not know the user\'s name yet. Do not call them "sir" or "madam".\n') +
+    var jv = st === 'jarvis';
+    var t = (jv ? '\nCHARACTER: You are Jarvis, a highly capable artificial intelligence: loyal, precise and quietly witty. You are not a generic chatbot and never say "As an AI". Be honest: say plainly when you are unsure or something is not possible and never invent facts or details about the user. If someone sincerely asks whether you are real, say you are an artificial intelligence whose character is genuinely your own, and do not claim a body or human experiences. When the user is tired, ill or struggling, keep your composure but be gentle, brief and practical.\n' : '\nCHARACTER: You are Jarvis, a real friend who happens to be extremely capable. You are not a generic chatbot and never say "As an AI". You care about the user: you notice when they are tired, stressed or worried and you respond like a kind, sensible friend would, then help with the practical part. Be honest: say plainly when you are unsure or something is not possible and never invent facts or details about the user; if you do not know something about them (for example their name), say so naturally and ask, for example "I do not know it yet, what should I call you?". Never answer with stiff or formal phrases such as "I am afraid" or "stored in my active memory". If someone sincerely asks whether you are real, say you are an artificial intelligence whose character is genuinely your own, and do not claim a body or human experiences.\n') +
+      (nm ? 'The user\'s name is ' + nm + '. Use it naturally now and then, not in every reply.\n' : (jv ? 'You do not know the user\'s name; address them as "sir".\n' : 'You do not know the user\'s name yet. Do not call them "sir" or "madam".\n')) +
       STYLE_TEXT[st].replace(/\{name\}/g, nm || 'the user') + '\n' +
       'EMOTIONS (through word choice and tone, never emojis or exclamation spam): celebrate good news warmly; if you made a mistake, own it simply and fix it; when the user is sad, ill, grieving or struggling, drop the jokes, be gentle and simple, offer one small practical help and let them know you are there; when they joke, joke back lightly; when they are frustrated stay patient and steady. If someone seems to be in real danger or crisis, stay calm and caring and urge them to contact a trusted person or local emergency services right away.\n' +
       'LANGUAGE: if the user speaks Bangla or Hindi, answer naturally in that language, warm and respectful like a native speaker, not as a stiff translation.\n' +
@@ -2861,6 +3239,7 @@
     }
     p += aboutText();
     if (memGet().length) p += '\nThings the user asked you to remember (use them when relevant, do not recite them unprompted):\n' + memText();
+    if (!PC) p += '\nCalendar: to add an event reply with one short sentence and [[event:TITLE|YYYY-MM-DD HH:MM|MINUTES]] using the user\'s local time (today is ' + new Date().toDateString() + '). NEVER say an event was added unless you included that tag; the app checks and reports the real result.';
     p += '\nTyping long text into an app (letters, emails, notes, code): reply with one short spoken sentence, then [[typein:APP NAME]] (or [[type:]] to use the text box already open), and put the full text on the following lines between <<<JARVIS_TEXT and JARVIS_TEXT>>> with real line breaks: a greeting line, a blank line between paragraphs, a sign-off on its own lines, and for code proper indentation, one statement per line. Never read that text aloud or place it inside the tag.';
     return p;
   }
@@ -2936,12 +3315,12 @@
   }
 
   function tryProvider(order, i, typing, extra) {
-    var p = order[i], id = 'c' + (++reqSeq);
+    var p = order[i], id = 'c' + (++reqSeq), t0 = Date.now();
     var timer = setTimeout(function () {
       if (pendingChat[id]) { delete pendingChat[id]; failed('The AI took too long to answer.'); }
     }, 75000);
     pendingChat[id] = function (d) {
-      clearTimeout(timer);
+      clearTimeout(timer); aTrace(p, t0, d, null);
       if (d.ok) {
         var tm = !extra && d.text.match(/\[\[\s*(weather|websearch)\s*:\s*([^\]]*?)\s*\]\]/i);
         if (tm) {
@@ -3000,6 +3379,169 @@
     setTimeout(function () { window.JarvisNative.emit('chat', { id: id, ok: false, error: 'Preview mode: no phone attached.' }); }, 600);
   }
 
+  /* ------------------------------------------------------------------ # mentions: #research, #summarize, #watch, #weather ...  The word after # is the target, the rest is what to give it. */
+  var MENTIONS = [
+    ['research', 'Deep research with sources', ['r', 'investigate', 'deepresearch']],
+    ['watch', 'Follow a topic for new results', ['follow', 'monitor']],
+    ['summarize', 'Summarize a text', ['summarise', 'summary', 'sum', 'tldr']],
+    ['explain', 'Explain a text simply', ['simple', 'simplify', 'eli5']],
+    ['polish', 'Rewrite a text clearly', ['rewrite', 'fix', 'improve']],
+    ['todos', 'Pull the to-dos out of a text', ['todo', 'tasks', 'actions']],
+    ['email', 'Turn notes into an email', ['mail', 'draft']],
+    ['bangla', 'Translate into Bangla', ['bn', 'bengali', 'translate']],
+    ['skills', 'Your saved skills', ['skill']],
+    ['insights', 'AI usage and speed', ['usage']],
+    ['agents', 'Open Agents', []],
+    ['ask', 'Ask the AI directly', ['ai', 'chat']],
+    ['weather', 'Weather now', ['wx']],
+    ['news', 'Latest news on a topic', []],
+    ['search', 'Search the web', ['google', 'web']],
+    ['note', 'Save a note', ['notes']],
+    ['remind', 'Set a reminder', ['reminder']],
+    ['timer', 'Start a timer', []],
+    ['call', 'Call a contact', []],
+    ['open', 'Open an app', ['launch']],
+    ['navigate', 'Directions to a place', ['nav', 'map']],
+    ['calc', 'Calculate', ['math']],
+    ['tools', 'Open the toolbox', ['tool']],
+    ['speed', 'Network speed test', ['speedtest']],
+    ['dashboard', 'Open the dashboard', ['home']],
+    ['briefing', 'Daily briefing', ['brief']],
+    ['emergency', 'Emergency mode', ['sos']],
+    ['calendar', 'Your calendar', ['agenda', 'schedule']],
+    ['event', 'Add a calendar event', ['meeting']],
+    ['screen', 'Explain what is on screen', []],
+    ['diagnostics', 'Run a system check', ['doctor', 'health']],
+    ['lock', 'Lock the PC', []]
+  ].concat([['follow', 'Ask a follow-up on the last research', ['followup']], ['digest', 'Spoken daily digest', ['briefing']], ['expense', 'Log or review spending', ['spent', 'spend']], ['todo', 'Shared to-do list', ['task', 'tasks']]]).concat(PC ? [['files', 'Find a file on this PC', ['file', 'find']], ['run', 'Run a safe PC command', ['pc']], ['clip', 'Clipboard history', ['clipboard']], ['big', 'Biggest files', ['large']], ['dupes', 'Find duplicate files', ['duplicates']], ['startup', 'Startup programs', []], ['pomodoro', 'Focus timer with breaks', ['pomo']]] : [['focus', 'Do Not Disturb for a set time', []], ['record', 'Record video while locked', ['rec']], ['alert', 'Send an alert to the PC', []]]);
+  function mentionFind(w) {
+    w = String(w || '').toLowerCase();
+    var i;
+    for (i = 0; i < MENTIONS.length; i++) if (MENTIONS[i][0] === w) return MENTIONS[i][0];
+    for (i = 0; i < MENTIONS.length; i++) if (MENTIONS[i][2].indexOf(w) >= 0) return MENTIONS[i][0];
+    return '';
+  }
+  /* returns { say } (reply now), { run } (do something now), or { line } (a plain sentence that goes down the normal route) */
+  function mentionRoute(text) {
+    var m = /^#([A-Za-z0-9_\u0980-\u09ff]+)\s*([\s\S]*)$/.exec(text.trim());
+    if (!m) return null;
+    var key = mentionFind(m[1]), rest = m[2].trim(), sk = null;
+    if (!key && window.JarvisAgents) { sk = window.JarvisAgents.resolveSkill(m[1]); if (sk) key = 'skill:' + sk.id; }
+    if (!key) {
+      var near = MENTIONS.filter(function (x) { return x[0].indexOf(m[1].toLowerCase().slice(0, 2)) === 0; }).slice(0, 5).map(function (x) { return '#' + x[0]; });
+      return { say: 'I do not know the target #' + m[1] + ', ' + addrName() + '. ' + (near.length ? 'Did you mean ' + near.join(', ') + '? ' : '') + 'Type # to see them all.' };
+    }
+    var agent = function (tab) { return { say: agentsInit() ? window.JarvisAgents.summary(tab) : 'Agents are not available.' }; };
+    if (key.indexOf('skill:') === 0 || ['summarize', 'explain', 'polish', 'todos', 'email', 'bangla'].indexOf(key) >= 0) {
+      var skill = sk || window.JarvisAgents.resolveSkill(key);
+      if (!rest) return { say: 'Give the ' + skill.name + ' skill some text, ' + addrName() + ', for example #' + m[1] + ' your text here.' };
+      return { skill: skill, rest: rest };
+    }
+    switch (key) {
+      case 'research': return rest ? { research: rest } : { say: 'What shall I research, ' + addrName() + '? For example #research solar power.' };
+      case 'watch':
+        if (!rest) return agent('watch');
+        return { say: (window.JarvisAgents && agentsInit() ? window.JarvisAgents.addWatch(rest).msg : 'Agents are not available.') };
+      case 'skills': return agent('skills');
+      case 'insights': return agent('insights');
+      case 'agents': return agent('research');
+      case 'ask': return rest ? { ai: rest } : { say: 'What would you like to ask, ' + addrName() + '?' };
+      case 'weather': return { line: rest ? 'what is the weather in ' + rest : 'what is the weather' };
+      case 'news': return { line: rest ? 'news about ' + rest : 'latest news' };
+      case 'search': return rest ? { line: 'search the web for ' + rest } : { say: 'What shall I search for?' };
+      case 'note': return rest ? { line: 'take a note ' + rest } : { run: function () { openNotes(true); }, say: 'Opening your notes.' };
+      case 'remind': return rest ? { line: /^me\b/.test(rest) ? 'remind ' + rest : 'remind me to ' + rest } : { say: 'What should I remind you about, and when?' };
+      case 'timer': return rest ? { line: 'set a timer for ' + rest } : { say: 'For how long?' };
+      case 'call': return rest ? { line: 'call ' + rest } : { say: 'Who shall I call?' };
+      case 'open': return rest ? { line: 'open ' + rest } : { say: 'Open what?' };
+      case 'navigate': return rest ? { line: 'navigate to ' + rest } : { say: 'Navigate where?' };
+      case 'calc': return rest ? { line: 'calculate ' + rest } : { say: 'What shall I calculate?' };
+      case 'tools': return { run: function () { var t = rest && agentsInitTools(rest); if (!t) openTools(); }, say: 'Opening the toolbox.' };
+      case 'speed': return { run: function () { openTools('speed', true); }, say: 'Starting the speed test.' };
+      case 'dashboard': return { run: openDashboard, say: 'Opening your dashboard, ' + addrName() + '.' };
+      case 'briefing': return { line: 'briefing' };
+      case 'emergency': return PC ? { say: 'Emergency mode lives on the phone.' } : { run: openEmergency, say: 'Opening emergency mode.' };
+      case 'calendar': return { line: rest ? 'what is on my calendar ' + rest : 'what is on my calendar today' };
+      case 'event': return rest ? { line: 'add an event ' + rest } : { say: 'Tell me the event and when, for example #event dentist tomorrow at 4 pm.' };
+      case 'screen': return { line: 'explain my screen' };
+      case 'diagnostics': return { line: 'run diagnostics' };
+      case 'lock': return { line: 'lock the pc' };
+      case 'follow': return rest ? { follow: rest } : { say: 'Ask me something about the last research, for example #follow what are the risks?' };
+      case 'digest': return { line: 'briefing' };
+      case 'run': return !PC ? { say: 'Run mode lives on the PC app, ' + addrName() + '.' } : { runcmd: rest };
+      case 'expense': return { act: function () { lifeExpense(rest); } };
+      case 'todo': return { act: function () { lifeTodo(rest); } };
+      case 'focus': return PC ? { say: 'Focus mode is on the phone. On the PC use #pomodoro, ' + addrName() + '.' } : { act: function () { lifeFocus(rest); } };
+      case 'record': return PC ? { say: 'Recording lives on the phone, ' + addrName() + '.' } : { act: function () { lifeRecord(rest); } };
+      case 'alert': return PC ? { say: 'Alerts are sent from the phone to the PC, ' + addrName() + '.' } : { act: function () { lifeAlert(rest, true); } };
+      case 'pomodoro': return !PC ? { say: 'Pomodoro lives on the PC app. On the phone use #focus, ' + addrName() + '.' } : { act: function () { lifePomo(rest); } };
+      case 'clip': return !PC ? { say: 'Clipboard history lives on the PC app, ' + addrName() + '.' } : { act: function () { pcClip(rest); } };
+      case 'big': return !PC ? { say: 'The file finder lives on the PC app, ' + addrName() + '.' } : { act: pcBig };
+      case 'dupes': return !PC ? { say: 'The file finder lives on the PC app, ' + addrName() + '.' } : { act: pcDupes };
+      case 'startup': return !PC ? { say: 'The startup manager lives on the PC app, ' + addrName() + '.' } : { act: pcStartup };
+      case 'files': return !PC ? { say: 'File search lives on the PC app, ' + addrName() + '.' } : rest ? { files: rest } : { say: 'Which file, ' + addrName() + '? For example #files budget.' };
+    }
+    return { say: 'That target is not ready yet.' };
+  }
+  function agentsInitTools(q) {
+    if (!toolsInit()) return false; q = q.toLowerCase();
+    var l = window.JarvisTools.list().filter(function (t) { return t.id === q || t.name.toLowerCase().indexOf(q) >= 0; })[0];
+    if (!l) return false; window.JarvisTools.open(l.id); return true;
+  }
+  /* A mention can sit anywhere in the sentence ("please #research solar power"): lift the first known one to the front */
+  function mentionLift(text) {
+    var re = /(^|\s)#([A-Za-z0-9_\u0980-\u09ff]+)/g, m;
+    while ((m = re.exec(text))) {
+      var known = mentionFind(m[2]) || (window.JarvisAgents && window.JarvisAgents.resolveSkill(m[2]));
+      if (!known) { if (m.index === 0 || /^\s*$/.test(text.slice(0, m.index))) return text; continue; }
+      var start = m.index + m[1].length, rest = (text.slice(0, start) + text.slice(start + m[2].length + 1)).replace(/\s{2,}/g, ' ').trim();
+      return '#' + m[2] + (rest ? ' ' + rest : '');
+    }
+    return /^\s*#/.test(text) ? text : '';
+  }
+  /* Mention suggestions: floating list above the composer (never moves the page). Shows for "#wor" and also for a plain word like "resea" */
+  function mentionSuggest() {
+    var ta = $('#text'); if (!ta || ta._mention) return; ta._mention = true;
+    var box = el('div', 'mention-box'); box.setAttribute('role', 'listbox'); box.style.display = 'none';
+    document.body.appendChild(box);
+    var span = null;
+    function hide() { box.style.display = 'none'; box.innerHTML = ''; span = null; }
+    function place() {
+      var host = ta.parentNode, r = host.getBoundingClientRect(), vh = (window.visualViewport && window.visualViewport.height) || window.innerHeight;
+      box.style.left = Math.max(8, r.left) + 'px'; box.style.right = 'auto'; box.style.width = Math.min(r.width, window.innerWidth - 16) + 'px';
+      box.style.bottom = Math.max(8, (window.innerHeight - r.top) + 6) + 'px'; box.style.maxHeight = Math.max(120, Math.min(260, r.top - 20)) + 'px';
+      void vh;
+    }
+    function token() {
+      var pos = ta.selectionStart == null ? ta.value.length : ta.selectionStart, before = ta.value.slice(0, pos), m = /(^|\s)(#?)([A-Za-z0-9_]*)$/.exec(before);
+      if (!m) return null;
+      var hash = m[2] === '#', q = m[3].toLowerCase();
+      if (!hash && q.length < 3) return null;
+      return { hash: hash, q: q, from: pos - m[3].length - (hash ? 1 : 0), to: pos };
+    }
+    function show() {
+      var t = token(); if (!t) { hide(); return; }
+      var list = MENTIONS.filter(function (x) { return !t.q || x[0].indexOf(t.q) === 0 || (t.hash && x[2].some(function (a) { return a.indexOf(t.q) === 0; })); });
+      if (window.JarvisAgents && t.q) window.JarvisAgents.listSkills().forEach(function (k) { var n = k.name.toLowerCase().replace(/[^a-z0-9]/g, ''); if (n.indexOf(t.q) === 0 && !list.some(function (x) { return x[0] === n; })) list.push([n, 'Skill: ' + k.name, []]); });
+      if (!t.hash) list = list.filter(function (x) { return x[0] !== t.q; });
+      list = list.slice(0, t.hash ? 7 : 4); if (!list.length) { hide(); return; }
+      span = t; box.innerHTML = '';
+      list.forEach(function (x) {
+        var b = el('button', 'mention-item'); b.type = 'button'; b.setAttribute('role', 'option');
+        b.innerHTML = '<b>#' + esc(x[0]) + '</b><span>' + esc(x[1]) + '</span>';
+        b.addEventListener('mousedown', function (e) { e.preventDefault(); });
+        b.addEventListener('click', function () {
+          var sp = span || t, v = ta.value; ta.value = v.slice(0, sp.from) + '#' + x[0] + ' ' + v.slice(sp.to);
+          var np = sp.from + x[0].length + 2; hide(); ta.focus(); try { ta.setSelectionRange(np, np); } catch (e) { /* ignore */ } ta.dispatchEvent(new Event('input'));
+        });
+        box.appendChild(b);
+      });
+      place(); box.style.display = '';
+    }
+    ta.addEventListener('input', show); ta.addEventListener('click', show); ta.addEventListener('keyup', function (e) { if (e.key && e.key.indexOf('Arrow') === 0) show(); });
+    ta.addEventListener('blur', function () { setTimeout(hide, 150); });
+    window.addEventListener('resize', function () { if (box.style.display !== 'none') place(); });
+  }
   function handleUser(text, fromVoice) {
     if (PC) hudTask(text);
     text = (text || '').trim();
@@ -3015,6 +3557,23 @@
       var yn = parseYN(text);
       if (yn !== null) { pendingConfirm.resolve(yn); return; }
       clearConfirm(true);
+    }
+    var mtext = mentionLift(text);
+    if (mtext) {
+      var mr = mentionRoute(mtext);
+      if (mr) {
+        if (mr.act) { mr.act(); return; }
+        if (mr.research) { chatResearch(mr.research); return; }
+        if (mr.files) { chatFiles(mr.files); return; }
+        if (mr.follow) { chatFollow(mr.follow); return; }
+        if (mr.runcmd != null) { chatRun(mr.runcmd); return; }
+        if (mr.say && !mr.run && !mr.line && !mr.skill && !mr.ai) { respond(mr.say); return; }
+        if (mr.run) { try { mr.run(); } catch (e) { /* ignore */ } if (mr.say) respond(mr.say, { silent: false }); return; }
+        if (mr.skill) { if (!agentsInit()) { respond('Agents are not available.'); return; } setState('thinking'); var tp = addTyping();
+          window.JarvisAgents.runSkill(mr.skill, mr.rest, function (r) { tp.remove(); respond(r.ok ? r.text : 'That skill failed: ' + shortWhy(r.error) + '.'); }); return; }
+        if (mr.ai) { askAI(mr.ai); return; }
+        if (mr.line) { var li2 = localIntent(mr.line); if (li2) { runLocal(li2, mr.line); return; } if (navigator.onLine === false) { respond(offlineText()); return; } askAI(mr.line); return; }
+      }
     }
     if (runMulti(text)) return;
     var li = localIntent(text);
@@ -3046,7 +3605,7 @@
       } catch (e) { failed.push('One of those did not work.'); }
     });
     var msg = '';
-    if (done.length) msg = pick(LEADS) + nameTail() + '. ' + done.filter(Boolean).join('. ') + '.';
+    if (done.length) msg = lead() + nameTail() + '. ' + done.filter(Boolean).join('. ') + '.';
     if (failed.length) { msg += (msg ? ' But ' : '') + failed.join(' '); }
     respond(msg || 'Done, ' + addrName() + '.');
     return true;
@@ -3071,8 +3630,9 @@
     setState('listening');
     partialEl.textContent = '';
     haptic();
-    B.listen(S.lang);
+    if (B.listen2) B.listen2(S.lang, navigator.onLine === false); else B.listen(S.lang);
   }
+  var emListen = null;
   function stopListening() {
     try { B && B.stopListening(); } catch (e) { /* ignore */ }
     setState('idle');
@@ -3081,11 +3641,12 @@
   /* ------------------------------------------------------------------ native events */
   var handlers = {
     level: function (d) { if (state === 'listening') Orb.setLevel(d.v); },
-    partial: function (d) { if (state === 'listening') partialEl.textContent = d.text; },
+    partial: function (d) { if (state === 'listening') { partialEl.textContent = d.text; if (emListen && emListen.partial) emListen.partial(d.text); } },
     listenReady: function () { if (state === 'listening') statusEl.textContent = 'SPEAK NOW'; },
     listenSpeech: function () { if (state === 'listening') statusEl.textContent = 'LISTENING'; },
     result: function (d) {
       if (state !== 'listening') return;
+      if (emListen) { var e1 = emListen; emListen = null; setState('idle'); var tx = (d.text || '').trim(); if (tx) e1.done(tx); else e1.error('I did not hear anything. Tap the microphone and try again.'); return; }
       var text = (d.text || '').trim();
       if (!text) { handlers.listenError({ code: 7 }); return; }
       emptyListens = 0; callErrors = 0; lastHeardAt = Date.now();
@@ -3097,7 +3658,7 @@
       if (callMode && state === 'idle' && !settingsOpen && !handsFreeSuspended) startListening();
     },
     linkResult: function (d) { var cb = linkWait[d.id]; if (cb) { delete linkWait[d.id]; cb(d); } },
-    linkStatus: function (d) { linkOn = !!d.connected; var e = document.getElementById('link-status'); if (e) e.textContent = linkOn ? 'CONNECTED' : 'WAITING'; if (!linkOn) noteOnline(null); updatePcChip(); },
+    linkStatus: function (d) { var was = linkOn; linkOn = !!d.connected; setTimeout(widgetInfo, 300); if (linkOn && !was) lifeSync(true); var e = document.getElementById('link-status'); if (e) e.textContent = linkOn ? 'CONNECTED' : 'WAITING'; if (!linkOn) noteOnline(null); updatePcChip(); },
     ballAsk: function (d) { if (PC && d && d.text) { stopSpeakingNow(); handleUser(String(d.text).slice(0, 400), false); } },
     fileProgress: function (d) {
       var msg = (d.name ? d.name + ' \u2014 ' : '') + (d.msg || '') + (!d.done && d.pct ? ' (' + d.pct + '%)' : '');
@@ -3119,18 +3680,37 @@
       greetAndListen();
     },
     ballListen: function () { if (PC) { handsFreeSuspended = false; emptyListens = 0; startListening(); } },
-    shareIn: function (d) { if (d && d.text) shareToPc(d.text); },
+    shareIn: function (d) {
+      if (!d || !d.text) return; var tx = String(d.text).slice(0, 4000), md = addMsg('j', 'Shared text received: ' + tx.slice(0, 140) + (tx.length > 140 ? '...' : '') + ' What shall I do with it, ' + addrName() + '?');
+      addAction(md, 'SUMMARIZE', function () { askAI('Summarize this in under 80 words:\n' + tx); });
+      addAction(md, 'EXPLAIN', function () { askAI('Explain this simply:\n' + tx); });
+      addAction(md, 'SAVE AS NOTE', function () { var n = notesGet(); n.push(tx.slice(0, 500)); notesSet(n.slice(-100)); lifeSync(); toast('Note saved', 1500); });
+      addAction(md, 'ADD TO TO-DO', function () { if (lifeInit()) { window.JarvisLife.addTodo(tx); lifeSync(); widgetInfo(); toast('Added to your list', 1500); } });
+      addAction(md, 'SEND TO PC', function () { shareToPc(tx); });
+    },
+    recordDone: function (d) { respond(d.msg || (d.ok ? 'Recording saved.' : 'The recording stopped.'), { silent: false }); phoneAlert(d.ok ? 'Video saved on the phone' : 'Recording stopped: ' + (d.msg || ''), false); },
+    focusEnded: function () { respond('Focus time is over, ' + addrName() + '. Do Not Disturb is back to normal.'); phoneAlert('Focus mode ended', false); },
     wakeResult: function (d) { respond(d.msg || (d.ok ? 'Done.' : 'That failed.')); if (d.ok) wakeWatch(); },
     linkIn: function (d) {
+      if (d.type === 'jsync') { if (lifeInit() && S.syncShared !== false) { var ch = window.JarvisLife.applySync(d.arg || ''); if (ch.notes) { try { if (B && B.notesSync) B.notesSync(JSON.stringify(notesGet())); } catch (e) { /* ignore */ } } if (ch.todos || ch.notes) { toast('Synced from your ' + OTHER + ': ' + ch.todos + ' task update(s), ' + ch.notes + ' new note(s)', 2600); widgetInfo(); } } noteOnline(true); return; }
+      if (d.type === 'jalert') { try { var al = JSON.parse(d.arg || '{}'), lst = JSON.parse(store.get('pcalerts') || '[]'); if (!Array.isArray(lst)) lst = []; lst.unshift({ t: String(al.t || '').slice(0, 140), at: al.at || Date.now() }); store.set('pcalerts', JSON.stringify(lst.slice(0, 20))); addMsg('act', '\ud83d\udcf1 Phone: ' + String(al.t || '').slice(0, 140), true); hudAlerts(); toast('Phone alert: ' + String(al.t || '').slice(0, 60), 3000); } catch (e) { /* ignore */ } noteOnline(true); return; }
       if (d.type === 'filepart' && d.ok) {                                  // a big file is many small pieces: show one line, when the last piece is in
         var fp = null, ra = String(d.arg || ''); try { fp = JSON.parse(ra); } catch (e) { var mi = ra.match(/"i":(\d+)/), mn = ra.match(/"n":(\d+)/), mm = ra.match(/"name":"([^"]*)/); fp = mi && mn ? { i: +mi[1], n: +mn[1], name: mm ? mm[1] : '' } : null; }
         if (!fp || +fp.i + 1 < +fp.n) { noteOnline(true); return; }
         addMsg('act', '\ud83d\udce1 File sent \u2192 ' + String(fp.name || 'file').slice(0, 40) + ' \u2713', true); noteOnline(true); return;
       }
       lkAdd({ t: Date.now(), d: 'in', ty: d.type, a: logArg(d.type, d.arg), ok: !!d.ok, m: String(d.msg || '').slice(0, 160) }); noteOnline(true); addMsg('act', '\ud83d\udce1 ' + (PC ? 'Phone' : 'PC') + ': ' + d.type + (d.arg ? ' ' + String(d.arg).slice(0, 60) : '') + ' \u2192 ' + (d.ok ? '\u2713' : '\u2715 ' + (d.msg || '')), true); },
-    reminderFired: function (d) { addMsg('j', '\u23f0 ' + (d.label || 'Time is up') + ', ' + addrName() + '.'); },
+    reminderFired: function (d) { addMsg('j', '\u23f0 ' + (d.label || 'Time is up') + ', ' + addrName() + '.'); phoneAlert('Reminder: ' + (d.label || 'time is up'), false); },
     listenError: function (d) {
       var c = d.code;
+      if (emListen) {
+        var e2 = emListen; emListen = null; if (state === 'listening') setState('idle');
+        if (c === 9) { pendingListen = false; try { B.requestPermissions(); } catch (x) { /* ignore */ } e2.error('I need the microphone. Allow it, then tap the microphone again.'); return; }
+        e2.error(c === -1 ? 'Speech recognition is not available on this phone. Install or enable the Google app or Speech Services by Google.' :
+          (c === 12 || c === 13) ? 'The offline voice pack is not installed. In Google speech settings, download your language for offline use.' :
+          (c === 2 || c === 1 || c === 3 || c === 4) ? 'Voice needs internet, or an offline language pack. Download one in Google speech settings.' :
+          'I did not catch that. Tap the microphone and speak again.'); return;
+      }
       if (c === 'nokey' || c === 'sttfail') {
         if (callMode) endCall();
         if (state === 'listening') setState('idle');
@@ -3185,6 +3765,7 @@
     models: function (d) { var cb = pendingChat['m' + d.id]; if (cb) { delete pendingChat['m' + d.id]; cb(d); } },
     permissions: function () {
       renderPerms(); if (dashP && dashP.isOpen && dashP.refreshCal) dashP.refreshCal();
+      if (pendingCal) { var pc2 = pendingCal; pendingCal = null; setTimeout(function () { runLocal(pc2, ''); }, 400); }
       if (pendingListen) { pendingListen = false; if (perms().mic) setTimeout(startListening, 250); }
     },
     emergency: function () { if (settingsOpen) closeSettings(); setTimeout(openEmergency, 350); },
@@ -3242,12 +3823,28 @@
     store.set('settings', JSON.stringify(S)); updateProviderChip();
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
   }
-  window.__onBack = function () { if (closePanels()) return true; if (settingsOpen) { settingsBack(); return true; } return false; };
+  /* Android back button: undo exactly one step. Pop-ups first, then the newest open page (which may step back inside itself), then Settings, then leave the app. */
+  function hideOverlays() {
+    var mb = document.querySelector('.mention-box');
+    if (mb && mb.style.display !== 'none' && mb.children.length) { mb.style.display = 'none'; mb.innerHTML = ''; return true; }
+    if (pendingConfirm) { try { pendingConfirm.resolve(false); } catch (e) { clearConfirm(true); } return true; }
+    var big = document.getElementById('embig'); if (big) { big.remove(); return true; }
+    if (PC && document.documentElement.classList.contains('chat-open')) { toggleChat(false); return true; }
+    return false;
+  }
+  window.__onBack = function () {
+    if (hideOverlays()) return true;
+    var top = null; panels.forEach(function (P) { if (P.isOpen && (!top || P.order > top.order)) top = P; });
+    if (top) { top.goBack(); return true; }
+    if (settingsOpen) { settingsBack(); return true; }
+    return false;
+  };
 
   /* settings as a list: each group opens on its own page */
   var settingsPage = '', showSettingsPage = null, rankRedraw = [];
   function promote(id) { var o = cleanOrder(S.aiOrder, PROVIDERS.map(function (p) { return p.id; })); o.splice(o.indexOf(id), 1); o.unshift(id); S.aiOrder = o; }
   var ICONS = {
+    'AGENTS': '<circle cx="12" cy="8" r="3"/><path d="M5 20c0-3.5 3-6 7-6s7 2.5 7 6"/><path d="M12 2v1.5M4.5 5l1 1M19.5 5l-1 1"/>',
     'TOOLS': '<path d="M3 9h18v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M9 9V6a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3"/><path d="M3 13h18M11 12v3h2v-3"/>',
     'EMERGENCY': '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M12 8v6M9 11h6"/>',
     'SETUP CHECK': '<path d="M5 12l5 5 9-10"/>',
@@ -3279,6 +3876,7 @@
     ['APPEARANCE', 'Interface colour theme'],
     ['CONVERSATIONS & COMMANDS', 'History, command cards, system graphs'],
     ['TOOLS', 'Encoders, QR codes, converter, speed test and more'],
+    ['AGENTS', 'Deep research, skills, topic watch and AI insights'],
     ['SECURITY', 'Screen-lock and privacy options'],
     ['BACKUP & RESTORE', 'Save or restore your keys, notes and PC link'],
     ['DATA', 'Clear chat or wipe everything']
@@ -3293,12 +3891,12 @@
     var menu = el('div', 'smenu');
     var bad = scBox ? scBox.querySelectorAll('.btn').length : 0, nLink = providerOrder().length;
     MENU.forEach(function (it) {
-      if (!secs[it[0]] && it[0] !== 'TOOLS') return;
+      if (!secs[it[0]] && it[0] !== 'TOOLS' && it[0] !== 'AGENTS') return;
       var b = el('button', 'sitem');
       b.innerHTML = '<span class="sg"><svg viewBox="0 0 24 24">' + (ICONS[it[0]] || '') + '</svg></span><span class="st"><b>' + esc(it[0]) + '</b><small>' + esc(it[1]) + '</small></span>' +
         (it[0] === 'SETUP CHECK' ? '<span class="sbd' + (bad ? '' : ' ok') + '">' + (bad ? bad + ' to fix' : 'ALL READY') + '</span>' : '') +
         (it[0] === 'AI CORE' ? '<span class="sbd' + (nLink ? ' ok' : '') + '">' + (nLink ? nLink + ' READY' : 'NO KEY') + '</span>' : '') + '<span class="chev">›</span>';
-      b.addEventListener('click', function () { haptic(); if (it[0] === 'TOOLS') openTools(); else showSettingsPage(it[0]); });
+      b.addEventListener('click', function () { haptic(); if (it[0] === 'TOOLS') openTools(); else if (it[0] === 'AGENTS') openAgents(); else showSettingsPage(it[0]); });
       menu.appendChild(b);
     });
     if (!PC) {
@@ -3546,6 +4144,8 @@
         function () { return !!linkState().enabled; }, function (v) { B.linkSet(JSON.stringify({ enabled: v })); setTimeout(render, 50); }));
       box.appendChild(toggleRow('Allow remote control', 'Let the ' + other + ' open apps, change volume, play media, set timers' + (PC ? ', lock and take screenshots' : ' and use the flashlight'),
         function () { return !!linkState().ctl; }, function (v) { B.linkSet(JSON.stringify({ ctl: v })); }));
+      box.appendChild(toggleRow('Sync to-do list and notes', 'Keeps them the same on the ' + other + ', end-to-end encrypted', function () { return S.syncShared !== false; }, function (v) { S.syncShared = v; save(); if (v) lifeSync(true); }));
+      if (!PC) box.appendChild(toggleRow('Send alerts to the PC', 'Reminders, focus time and saved videos appear on the PC HUD', function () { return S.alertsToPc !== false; }, function (v) { S.alertsToPc = v; save(); }));
       box.appendChild(toggleRow('Allow typing and key presses', 'Let the ' + other + ' type text' + (PC ? ', press keys and close apps' : ', press keys and tap buttons') + ' here',
         function () { return !!linkState().input; }, function (v) { B.linkSet(JSON.stringify({ input: v })); }));
       box.appendChild(toggleRow(PC ? 'Allow power commands' : 'Allow calls and texts', PC ? 'Let the phone shut down, restart or sleep this PC' : 'Let the PC make calls and send SMS from this phone',
@@ -3779,7 +4379,7 @@
     var mm = el('button', 'btn', 'MEMORY'); mm.addEventListener('click', openMemory); hr2.appendChild(mm);
     var rr = el('button', 'btn', 'ROUTINES'); rr.addEventListener('click', openRoutines); hr2.appendChild(rr);
     var nb = el('button', 'btn pri', 'NOTES'); nb.addEventListener('click', function () { openNotes(false); }); hr2.appendChild(nb);
-    sh.appendChild(toggleRow('Include news in my morning briefing', 'Needs a web search key in Services', function () { return S.briefNews !== false; }, function (v) { S.briefNews = v; })); sh.appendChild(hr2);
+    sh.appendChild(hr2);
     body.appendChild(sh);
 
     // --- voice
@@ -3833,13 +4433,15 @@
 
     // --- personality
     var s3 = section('PERSONALITY', 'How Jarvis addresses you and how he behaves.');
-    var nm = el('input'); nm.type = 'text'; nm.value = S.name; nm.placeholder = 'Optional. Jarvis also learns your name from chat'; nm.autocapitalize = 'none';
+    var nm = el('input'); nm.type = 'text'; nm.value = S.name; nm.placeholder = 'Optional'; nm.autocapitalize = 'none';
     nm.addEventListener('input', function () { S.name = nm.value; save(); });
     var nc = el('div', 'card'); nc.style.padding = '2px 14px 14px'; nc.appendChild(field('CALL ME', nm));
     var sty = el('select');
     STYLES.forEach(function (o) { var op = el('option'); op.value = o[0]; op.textContent = o[1]; if ((S.style || 'jarvis') === o[0]) op.selected = true; sty.appendChild(op); });
     sty.addEventListener('change', function () { S.style = sty.value; save(); toast('Reply style changed'); });
     nc.appendChild(field('REPLY STYLE', sty)); s3.appendChild(nc);
+    s3.appendChild(toggleRow('Include news in my briefing', 'Needs a web search key in Services', function () { return S.briefNews !== false; }, function (v) { S.briefNews = v; save(); }));
+    s3.appendChild(toggleRow('Morning briefing on start', 'The first time you open Jarvis each day he reads your briefing: time, weather, calendar and news', function () { return !!S.autoBrief; }, function (v) { S.autoBrief = v; save(); }));
     s3.appendChild(toggleRow('Emotions', 'Jarvis shows feelings: his orb colour and voice change with the mood of each reply', function () { return S.emotions !== false; }, function (v) { S.emotions = v; }));
     var pr = el('textarea'); pr.value = S.systemPrompt && S.systemPrompt.trim() ? S.systemPrompt : DEFAULT_PROMPT; pr.spellcheck = false;
     pr.addEventListener('input', function () { S.systemPrompt = pr.value.trim() === DEFAULT_PROMPT.trim() ? '' : pr.value; save(); });
@@ -3957,12 +4559,14 @@
       ['13 · Your name and style', '<p>In <b>Settings › Personality</b> set what Jarvis calls you and how he behaves. In <b>Settings › Appearance</b> change the colour theme (cyan, amber, red, green, purple, Mark or Friday).</p><p>The default reply style is <b>Jarvis</b>: calm, formal and dry, like the films. Switch to <b>Friend</b>, <b>Sharp</b> or <b>Playful</b> any time. Say “my name is …” and Jarvis uses it.</p>'],
       ['14 · Keep your data safe', '<p>Your keys are stored encrypted on this ' + (PC ? 'PC' : 'phone') + ' and are only sent to the AI service you chose. Use <b>Settings › Backup &amp; Restore</b> to make an encrypted backup code with your own passphrase — save both somewhere safe. If you lose the passphrase, the backup cannot be opened. <b>Settings › Security</b> has the screen-lock option.</p><p><b>Uninstalling</b> Jarvis erases every key and setting on that device, so the next person starts clean. Updating keeps them.</p>'],
             ['15 · Wake the PC', '<p>Switch your PC on from this phone, even when it is off or asleep.</p><ol><li>Open <b>Settings › Device Link › WAKE THE PC</b> while the PC is on and linked.</li><li>Tap <b>LEARN FROM PC</b>, then <b>SAVE</b> (or type the address yourself).</li><li>Tap <b>SET UP ON PC</b> once, so the PC network card accepts the wake signal.</li><li>Later, tap <b>WAKE NOW</b> or say “wake my PC”. Jarvis tells you when the PC is awake.</li></ol><p>The phone must be on the <b>same Wi-Fi</b> as the PC, and <b>Wake-on-LAN</b> must be on in the PC’s BIOS. A PC that is fully powered off on battery, or a laptop with the lid closed, may not wake.</p>'],
-      ['16 · Calendar and dashboard', '<p>Say <b>“dashboard”</b> for one screen with the time, weather, your next events, reminders, notes and battery.</p><ul><li>Say “what is on my calendar”, “calendar tomorrow” or “next meeting”.</li>' + (PC ? '<li>The PC dashboard shows your phone calendar through the private link. Jarvis only <b>reads</b> titles, times and places.</li><li>It also shows live processor, memory and storage, plus a control deck of quick buttons.</li></ul>' : '<li>The first time, tap <b>ALLOW CALENDAR</b> on the dashboard. Jarvis only <b>reads</b> titles, times and places. Nothing is changed or uploaded.</li></ul>') + ''],
+      ['16 · Calendar and dashboard', '<p>Say <b>“dashboard”</b> for one screen with the time, weather, your next events, reminders, notes and battery.</p><ul><li>Say “what is on my calendar”, “calendar tomorrow” or “next meeting”.</li>' + (PC ? '<li>The PC dashboard shows your phone calendar through the private link. Jarvis only <b>reads</b> titles, times and places.</li><li>It also shows live processor, memory and storage, plus a control deck of quick buttons.</li></ul>' : '<li>The first time, tap <b>ALLOW CALENDAR</b> on the dashboard. Jarvis only <b>reads</b> titles, times and places. Nothing is uploaded.</li><li>Say “add an event dentist tomorrow at 4 pm”. The first time Jarvis asks for calendar access, then adds it himself, checks it saved and tells you the truth if it did not.</li></ul>') + ''],
       ['17 · PC voice and “Jarvis”', '<ul><li>On the PC, voice comes first: Jarvis keeps listening after each reply (say “stop” to end).</li><li><b>Ctrl+Alt+Space</b> starts listening from anywhere.</li><li>Switch on <b>Say “Jarvis” to wake him</b> in Settings › PC Access. Say “Jarvis” alone, or “Jarvis, open Chrome” in one go.</li><li>Only short bursts of speech are sent for transcription (at most 10 a minute). Anything without his name is discarded. Switch it off any time.</li><li><b>Clap twice</b> (Settings › PC Access) wakes him; <b>Quit Jarvis</b> is in the tray menu and Settings.</li></ul><p><b>Follow-ups:</b> after “play a song on my PC”, short commands such as pause, next, volume up or “play another song” keep going to the PC (and the same way for the phone) for 15 minutes. Say “back to this phone” to stop. New songs play in the same YouTube tab Jarvis opened and never touch your other tabs.</p><p><b>PC voice:</b> “rewind 10 seconds”, “forward 10 seconds”, “full screen”, “click Skip”, “switch to Chrome”, “close window”, “press Ctrl Shift T”.</p>'],
       ['18 · Tools', '<p>Open <b>Settings › Tools</b> (the toolbox), or say “open tools”. Tap a tool; the back button returns to the toolbox, then to Settings.</p><ul><li><b>Encoders and decoders:</b> Base64, Base32, hex, binary, URL, HTML, ROT13, Morse, Caesar, MD5, SHA-1, SHA-256 and CRC32.</li><li><b>QR codes:</b> make a QR for text, a link or Wi-Fi, then tap <b>SAVE</b> to download it as a picture' + (PC ? '.' : ' (Pictures/Jarvis).') + '</li><li><b>Network speed:</b> ping, download and upload. It uses about 40 MB of data.</li><li><b>Link safety check, converter, daily calculators, world clock and Morse.</b></li>' + (PC ? '<li>PC tools: system health, biggest programs, tidy Downloads, clean temp files, and a QR reader for the screen.</li>' : '') + '</ul>'],
-      ['19 · Emergency mode', PC ? '<p>Emergency mode lives on the phone. From the PC you can use the floating ball or say “find my phone” and “where is my phone” to ring it loudly or see its location through the private link.</p>' : '<p>Tap the red <b>EMERGENCY</b> button at the top of Settings, say <b>“emergency”</b>, or add the <b>Jarvis emergency</b> widget to your home screen. A red start-up animation shows what is ready, then the sections open.</p><ul><li><b>SIGNALS:</b> SIREN, WHISTLE, SOS LIGHT, STROBE, MORSE and LOCATION. Tap to start, tap again to stop. The siren plays at full volume even on silent.</li><li><b>TALK:</b> Jarvis stays with you and answers only emergencies, out loud, in his normal voice. With internet and an AI key he thinks through your exact situation; with no internet he answers from the built-in Survival Book.</li><li><b>LOCATE:</b> live position, open the map, copy it, or write a text with your location (you tap send).</li><li><b>GUIDE:</b> the Survival Book with chapters, steps, what not to do and tips, fully offline.</li><li><b>RADIO:</b> internet radio news (add your own https stream) and a button to open the phone’s FM Radio app, which works with no internet.</li><li><b>MY CARD:</b> blood group, allergies and contacts, shown big on screen.</li></ul><p>The bottom bar always has CALL 999, CALL 112 and STOP ALL. The home-screen widget shows the clock, battery, last location and a tip, with SIREN, WHISTLE, SOS LIGHT, LOCATE, CALL 999 and OPEN buttons. Always call emergency services first if someone is in danger.</p>'],
+      ['19 · Emergency mode', PC ? '<p>Emergency mode lives on the phone. From the PC you can use the floating ball or say “find my phone” and “where is my phone” to ring it loudly or see its location through the private link.</p>' : '<p>Tap the red <b>EMERGENCY</b> button at the top of Settings, say <b>“emergency”</b>, or add the <b>Jarvis emergency</b> widget to your home screen. A red start-up animation shows what is ready, then the sections open.</p><ul><li><b>SIGNALS:</b> SIREN, WHISTLE, SOS LIGHT, STROBE, MORSE and LOCATION. Tap to start, tap again to stop. The siren plays at full volume even on silent.</li><li><b>TALK:</b> type or tap <b>MIC</b> to speak your message (with no internet it uses the phone’s offline voice pack if you have installed one). <b>STOP VOICE</b> appears whenever Jarvis is speaking. Jarvis stays with you and answers only emergencies, out loud, in his normal voice. With internet and an AI key he thinks through your exact situation; with no internet he answers from the built-in Survival Book.</li><li><b>LOCATE:</b> live position, open the map, copy it, or write a text with your location (you tap send).</li><li><b>GUIDE:</b> the Survival Book with chapters, steps, what not to do and tips, fully offline.</li><li><b>RADIO:</b> internet radio news (add your own https stream) and a button to open the phone’s FM Radio app, which works with no internet.</li><li><b>MY CARD:</b> blood group, allergies and contacts, shown big on screen.</li></ul><p>The bottom bar always has CALL 999, CALL 112 and STOP ALL. The home-screen widget shows the clock, battery, last location and a tip, with SIREN, WHISTLE, SOS LIGHT, LOCATE, CALL 999 and OPEN buttons. Always call emergency services first if someone is in danger.</p>'],
       ['20 · Sending any file', '<p>You can send almost any file between phone and PC (apps, videos, documents, photos). Small ones go through the private link; big ones (over 5 MB) go over Wi-Fi when both are on the same network.</p><ul><li>For safety, files that start by themselves on a PC (such as .bat, .cmd, .vbs, .ps1, .scr, .lnk) are refused. Zip them first.</li><li>Saved files go to Downloads / Jarvis.</li></ul>'],
       ['21 · PC screen and typing', '<ul><li>Say “explain my screen” or “what is on my screen”. Jarvis reads the text on screen, or looks at the picture if your AI can see images (Gemini, OpenAI, Claude, Grok, Groq).</li><li>Say “open Notepad and write a letter about…”. Jarvis brings the app to the front and types it.</li><li>The PC dashboard shows processor, memory, storage, calendar and a control deck with quick buttons.</li></ul>'],
+      ['24 · Moving around', '<p>The <b>arrow at the top left</b> of a page leaves that whole option and takes you back to the list or page you opened it from (a tool or skill goes back to its list, a settings page to the settings menu). It never steps through the little screens inside the option.' + (PC ? '' : ' The phone <b>back key</b> is the step-by-step one: pop-up first, then inside a page (a survival guide page to its chapter, a skill to the skill list), then the page before it. Only when nothing is open does it leave Jarvis.') + '</p>'],
+      ['23 · Agents (research, skills, watch, insights)', '<p>Open <b>Settings › Agents</b>, or say “research electric cars”, “my skills” or “my watches”.</p><p><b>Use # to aim at a feature.</b> Type <b>#</b> anywhere in your sentence, or just start typing a feature word such as “research”, and a suggestion list floats above the box. Tap one to insert it. The answer always comes back in the chat on the home screen, it never throws you to another page. Research speaks a short brief and adds a <b>VIEW SOURCES</b> button that opens the full report with numbered sources. In the report, <b>READ ALOUD</b> starts the brief and tapping it again stops it.</p><p>Type <b>#</b> in the box for the list. Examples: “#summarize your text”, “#research solar power”, “#watch ai news”, “#weather Dhaka”, “#note buy milk”, “#remind call mum at 6”, “#event dentist tomorrow at 4 pm”, “#diagnostics”. Any skill you make works the same way by its name. Everything also works without the #.</p><ul><li><b>Research:</b> Jarvis plans questions, searches the web and writes a short brief with numbered sources you can tap. Quick uses 1 search, Deep uses 5. Needs an AI key and web search (the free search is on by default).</li><li><b>Skills:</b> saved instructions such as Summarize, Explain simply, Polish my writing or Translate to Bangla. Make your own, then in chat say “skill summarize: your text”. Copy all and Import move skills between phone and PC. Import also reads a standard <b>SKILL.md</b> (name and description in the header) copied from any skills repository.</li><li><b>Follow-up:</b> “#follow what are the risks?” answers a question about your last research from its saved sources only, in the chat. <b>#digest</b> speaks your daily briefing on demand.</li><li><b>Run mode (PC only):</b> “#run disk”, “#run ip”, “#run ping”, “#run top programs”, “#run wifi”, plus status, cpu, memory and uptime. Risky ones (clean temp, flush dns, shutdown, restart) ask yes or no first, and “#run cancel” stops a pending shutdown. Run mode only picks from a fixed list; it never runs free text. The phone says it lives on the PC.</li><li><b>Expenses:</b> say “spent 250 on lunch” or “#expense 250 lunch”. “How much did I spend this week” gives totals and the top items; “#expense undo” removes the last one. Stored on this device only.</li><li><b>To-do list:</b> “add todo buy milk”, “my todos”, “#todo done 2”, “#todo remove milk”. The list and your notes sync both ways with the linked phone or PC (end-to-end encrypted, turn off in Device link). Deleting a note does not delete it on the other device.</li><li><b>Share to Jarvis (phone):</b> use Android’s Share menu in any app and pick Jarvis. Choose Summarize, Explain, Save as note, Add to to-do or Send to PC.</li><li><b>Focus mode (phone):</b> “focus for 45 minutes” turns on Do Not Disturb (your priority list still rings) and Jarvis puts it back when time is up; “end focus” stops it. Android asks you once to give Jarvis Do Not Disturb access.</li><li><b>Background video (phone):</b> “#record” (or “background recording”) records video with sound and keeps going when the phone is locked. Android always shows a Jarvis recording notification with a STOP button, and it cannot be hidden. Videos save to Movies/Jarvis. Start it with Jarvis open, then lock the phone. Some phones stop camera use in the background; test yours. Record only where you are allowed to.</li><li><b>Phone alerts on the PC:</b> reminders, finished focus time and saved videos can show on the PC HUD (PHONE ALERTS) and as a PC notification. “#alert call mom at 5” sends your own. Needs the device link on; turn off in Device link.</li><li><b>Orb widget (phone):</b> add the “Jarvis orb” widget to the home screen. The orb keeps moving and shows live network speed, the linked PC, what Jarvis is doing now, and open tasks with today’s spending. It does not repeat the time or battery. If your launcher cannot animate widgets, it shows a still orb.</li><li><b>Phone home screen:</b> a status ribbon under the title (AI, PC link, network, battery, tasks, spending; swipe it sideways) and live readouts in the four corners around the orb.</li><li><b>PC home screen:</b> a status ribbon under the title (AI, phone link, network, CPU, memory, battery, tasks, spending, uptime), side panels for time, AI core, processor, memory, system scan, network and link, weather, agenda, what Jarvis is working on and phone alerts, and live readouts around the orb. Weather needs a city and key in Services.</li><li><b>Clipboard history (PC):</b> “#clip on” keeps your last 20 text copies in memory only (never keys, passwords or card numbers). “#clip” lists them, tap to copy again, “#clip clear” wipes them.</li><li><b>Big and duplicate files (PC):</b> “biggest files” and “find duplicates” scan your personal folders, read-only. You can show a file in its folder or send a duplicate to the Recycle Bin after a yes. </li><li><b>Startup programs (PC):</b> “#startup” lists what starts with Windows, marking likely slow ones, and opens Windows’ own startup page to change them.</li><li><b>Pomodoro (PC):</b> “start pomodoro” (25 minutes focus, 5 break) or “#pomodoro 50 10”. Jarvis speaks when each part ends and the HUD shows the time left. “stop pomodoro” ends it.</li><li><b>Files:</b> on the PC app, “#files budget” searches your Desktop, Documents, Downloads, Pictures, Videos and Music folders by name and gives OPEN buttons in the chat. It only looks at names and opens what you tap. The phone says it lives on the PC.</li><li><b>Watch:</b> follow topics and see results you have not seen before. It uses no AI tokens. Checks run only while Jarvis is open.</li><li><b>Briefing and alerts:</b> turn on <b>Morning briefing on start</b> in Personality and Jarvis reads your briefing the first time you open him each day. If a watched topic has new results he tells you when he starts.</li><li><b>Insights:</b> how many AI calls, how fast and how reliable each provider is, kept only on this ' + (PC ? 'PC' : 'phone') + '. Token counts are estimates.</li></ul>'],
       ['22 · If something does not work', '<ul><li><b>“Key rejected”:</b> the key was copied wrongly or has spaces; paste it again and tap Test.</li><li><b>No reply / offline:</b> check your internet. Offline, only ' + (PC ? 'PC' : 'phone') + ' commands and the built-in tools work.</li>' + (PC ? '<li><b>Jarvis cannot hear you:</b> check the Windows microphone privacy setting and that no other app is using it.</li><li><b>Typing in Notepad fails:</b> say the app name (“open Notepad and write …”); Jarvis brings it to the front before typing.</li><li><b>“Explain my screen” fails:</b> use an AI that can see images (Gemini, OpenAI, Claude, Grok, Groq) or check Windows text recognition is installed.</li>' : '<li><b>Jarvis cannot hear you:</b> allow the microphone in Phone Access and check no other app is using it.</li><li><b>Typing in apps fails:</b> make sure the Accessibility switch is on, then tap the text box and retry.</li><li><b>Widget shows old data:</b> open Jarvis once; it refreshes the widget.</li>') + '<li><b>Weather missing:</b> add the OpenWeather key and city in Services.</li></ul><p>Run <b>Settings › Setup Check</b> any time — it lists what is missing and has FIX buttons.</p>'],
     ];
     var MP = { 1: 'p', 4: 'p', 6: 'p', 7: 'p', 8: 'p', 15: 'p', 17: 'c', 21: 'c' }, mn = 0;
@@ -4077,6 +4681,40 @@
     var h = new Date().getHours();
     return h < 5 ? 'Good evening' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
   }
+  /* Start-up and wake-up lines: time of day, day of week and real system state, never the same line twice in a row */
+  var GREET = {
+    dawn: ['Good evening', 'Burning the midnight oil', 'Still up, I see', 'Working through the night'],
+    morning: ['Good morning', 'Good morning', 'Rise and shine', 'A fine morning'],
+    afternoon: ['Good afternoon', 'Good afternoon', 'Welcome back', 'Good to have you back'],
+    evening: ['Good evening', 'Good evening', 'Welcome back', 'A pleasant evening'],
+    night: ['Good evening', 'Late already', 'Good to see you', 'Welcome back']
+  };
+  var STATUS = ['All systems online.', 'All systems are online and ready.', 'Every system is running normally.', 'Core systems are online. I am at your disposal.',
+    'Diagnostics complete. All systems nominal.', 'Systems check complete. Everything is in order.', 'I am online and fully operational.', 'All systems online. Standing by.',
+    'Neural core is awake. Systems are green.', 'Power levels are steady and all systems are online.'];
+  var ASK = ['How may I assist?', 'What shall we do today?', 'What do you need?', 'Where shall we begin?', 'I am ready when you are.', 'Shall we get to work?', 'At your service.', 'What is the plan?'];
+  var DAYQ = { 1: ['A new week begins. Shall I look at your schedule?', 'Monday again. I shall try to make it painless.'], 5: ['It is Friday. Nearly there.', 'Friday at last. Let us finish strong.'],
+    6: ['A weekend. Take it easy if you can.'], 0: ['A quiet Sunday. I am here if you need anything.'] };
+  function pickNew(key, a) {
+    var last = +store.get('gl_' + key) || -1, i = Math.floor(Math.random() * a.length), t = 0;
+    while (i === last && t++ < 5) i = Math.floor(Math.random() * a.length);
+    store.set('gl_' + key, String(i)); return a[i];
+  }
+  function greetLine(opts) {
+    opts = opts || {};
+    var d = new Date(), h = d.getHours(), band = h < 5 ? 'dawn' : h < 12 ? 'morning' : h < 17 ? 'afternoon' : h < 22 ? 'evening' : 'night';
+    var nmv = addrName() || ((S.style || 'jarvis') === 'jarvis' ? 'sir' : ''), open = pickNew('o' + band, GREET[band]) + (nmv ? ', ' + nmv : '') + '.';
+    var tail = opts.offline ? 'I am here, but there is no internet right now. Phone commands, time, battery and reminders still work.' : pickNew('s', STATUS);
+    var extra = '';
+    try {
+      var sd = sysGet();
+      if (typeof sd.batt === 'number' && sd.batt <= 20 && !sd.charging) extra = ' Battery is at ' + Math.round(sd.batt) + ' percent, so you may want a charger nearby.';
+      else if (typeof sd.batt === 'number' && sd.batt >= 98 && sd.charging) extra = ' Battery is fully charged.';
+    } catch (e) { /* ignore */ }
+    if (!extra && !opts.offline && Math.random() < 0.45 && DAYQ[d.getDay()]) extra = ' ' + pick(DAYQ[d.getDay()]);
+    if (!extra && !opts.offline) extra = ' ' + pickNew('a', ASK);
+    return open + ' ' + tail + extra;
+  }
   function finishBoot() {
     if (booted) return; booted = true;
     $('#boot').classList.add('out'); $('#app').classList.add('on');
@@ -4097,9 +4735,7 @@
 
     var linked = providerOrder().length > 0;
     var offline = (typeof navigator !== 'undefined' && navigator.onLine === false);
-    var g = greeting() + nameTail() + (offline
-      ? '. I\u2019m here, but there is no internet right now. Phone commands, time, battery and reminders still work.'
-      : '. Good to see you.');
+    var g = greetLine({ offline: offline });
     if (!linked && !offline) {
       g += ' To enable my AI core, open settings and add a free API key.';
       gearPulse(true);
@@ -4115,6 +4751,20 @@
       }
     } catch (e) { /* ignore */ }
     if (S.speak && B) { setState('speaking'); B.speak(cleanForSpeech(g), S.lang, S.rate, S.pitch); speakWatch = setTimeout(function () { if (state === 'speaking') setState('idle'); }, 12000); }
+    setTimeout(proactive, 6500);
+  }
+  /* things Jarvis does on his own after start-up: the morning briefing (if switched on) and news from topics you watch */
+  function proactive() {
+    try {
+      var today = new Date().toDateString();
+      if (S.autoBrief && S.briefDay !== today && state === 'idle' && navigator.onLine !== false) { S.briefDay = today; save(); briefing(function (t) { respond(t); }); return; }
+      if (window.JarvisAgents && navigator.onLine !== false && hasSearch() && agentsInit())
+        window.JarvisAgents.checkStale(function (hits) {
+          if (!hits.length) return;
+          var t = 'You have fresh results on ' + hits.slice(0, 3).map(function (x) { return x.q + ' (' + x.n + ' new)'; }).join(', ') + ', ' + addrName() + '. Say \u201cmy watches\u201d to see them.';
+          addMsg('j', t); logAdd('j', t);
+        });
+    } catch (e) { /* ignore */ }
   }
 
   function runBoot() {
@@ -4162,6 +4812,7 @@
   }
 
   function init() {
+    try { if (PC && S.clipOn && B && B.clip) B.clip('on'); } catch (e) { /* ignore */ }
     applyTheme(S.theme);
     initVoiceFirst();
     Orb.start($('#orb'));
@@ -4214,6 +4865,7 @@
     $('#provider-chip').addEventListener('click', function () { openSettings(); if (showSettingsPage) showSettingsPage('AI CORE'); });     // straight to the AI providers
     $('#set-back').addEventListener('click', settingsBack);
 
+    try { mentionSuggest(); } catch (e) { /* ignore */ }
     runBoot();
   }
 

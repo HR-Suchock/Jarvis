@@ -7,12 +7,63 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.provider.CalendarContract;
 
-/** Read-only look at the phone calendar: title, time, place only. Nothing is written, nothing leaves the phone except through the encrypted Device Link. */
+/** Reads the phone calendar (title, time, place) and, only when you ask Jarvis to add an event, writes that one event. Nothing leaves the phone except through the encrypted Device Link. */
 final class CalendarHelper {
     private CalendarHelper() { }
 
     static boolean allowed(Context c) {
         return c.checkSelfPermission("android.permission.READ_CALENDAR") == PackageManager.PERMISSION_GRANTED;
+    }
+
+    static boolean canWrite(Context c) {
+        return allowed(c) && c.checkSelfPermission("android.permission.WRITE_CALENDAR") == PackageManager.PERMISSION_GRANTED;
+    }
+
+    /** Adds one event to the best writable calendar and reads it back to prove it exists. Returns null on success or a plain reason on failure. */
+    static String insert(Context c, String title, long begin, long durMs, int remindMin) {
+        if (!canWrite(c)) return "no permission";
+        Cursor cur = null;
+        long calId = -1;
+        try {
+            cur = c.getContentResolver().query(CalendarContract.Calendars.CONTENT_URI,
+                    new String[]{CalendarContract.Calendars._ID, CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL, CalendarContract.Calendars.IS_PRIMARY, CalendarContract.Calendars.VISIBLE},
+                    CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL + ">=500", null, null);
+            int best = -1;
+            while (cur != null && cur.moveToNext()) {
+                int score = (cur.getInt(2) == 1 ? 2 : 0) + (cur.getInt(3) == 1 ? 1 : 0);
+                if (score > best) { best = score; calId = cur.getLong(0); }
+            }
+        } catch (Exception e) {
+            return "the calendar could not be read";
+        } finally {
+            if (cur != null) cur.close();
+        }
+        if (calId < 0) return "there is no calendar on this phone that can take new events";
+        try {
+            android.content.ContentValues v = new android.content.ContentValues();
+            v.put(CalendarContract.Events.CALENDAR_ID, calId);
+            v.put(CalendarContract.Events.TITLE, title);
+            v.put(CalendarContract.Events.DTSTART, begin);
+            v.put(CalendarContract.Events.DTEND, begin + durMs);
+            v.put(CalendarContract.Events.EVENT_TIMEZONE, java.util.TimeZone.getDefault().getID());
+            Uri u = c.getContentResolver().insert(CalendarContract.Events.CONTENT_URI, v);
+            if (u == null) return "the calendar refused the event";
+            long id = ContentUris.parseId(u);
+            if (remindMin >= 0) {
+                android.content.ContentValues r = new android.content.ContentValues();
+                r.put(CalendarContract.Reminders.EVENT_ID, id);
+                r.put(CalendarContract.Reminders.MINUTES, remindMin);
+                r.put(CalendarContract.Reminders.METHOD, CalendarContract.Reminders.METHOD_ALERT);
+                try { c.getContentResolver().insert(CalendarContract.Reminders.CONTENT_URI, r); } catch (Exception e) { /* the event itself is still saved */ }
+            }
+            Cursor chk = c.getContentResolver().query(ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, id),
+                    new String[]{CalendarContract.Events.TITLE, CalendarContract.Events.DTSTART}, null, null, null);
+            boolean found = false;
+            try { found = chk != null && chk.moveToFirst() && chk.getLong(1) == begin; } finally { if (chk != null) chk.close(); }
+            return found ? null : "I could not confirm that the event was saved";
+        } catch (Exception e) {
+            return "the calendar refused the event";
+        }
     }
 
     private static String esc(String s) {
