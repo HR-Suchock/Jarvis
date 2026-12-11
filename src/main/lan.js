@@ -23,7 +23,10 @@ function lanIps() {
       if (a.family === 'IPv4' && !a.internal && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a.address)) out.push(a.address);
     }
   } catch (e) { /* ignore */ }
-  return out.slice(0, 3);
+  // phone hotspot (192.168.43.x, 172.20.10.x) and Windows hotspot (192.168.137.x) first, then the rest
+  const hot = (x) => /^(192\.168\.(43|137)\.|172\.20\.10\.)/.test(x) ? 0 : 1;
+  out.sort((x, y) => hot(x) - hot(y));
+  return out.slice(0, 6);
 }
 
 // receiving side: opens a one-shot server; onFile(name, mime, buffer) -> Promise<{ok,msg}>. Returns the offer text "LAN ip,ip port token".

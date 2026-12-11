@@ -4,6 +4,7 @@
 
   var B = window.AndroidBridge || null;
   var PC = window.JARVIS_PLATFORM === 'pc';      // true inside the Windows desktop app
+  var DEV_NAME = PC ? 'PC' : 'phone';
   var SELF = PC ? 'pc' : 'phone';
   // If the phone side is not ready to serve saved settings yet, reload instead of starting blank (a blank start would overwrite saved keys).
   if (B && B.ready && !B.ready()) {
@@ -41,7 +42,7 @@
     { id: 'deepseek', name: 'DeepSeek', type: 'openai', base: 'https://api.deepseek.com/v1', model: 'deepseek-chat',
       keyUrl: 'https://platform.deepseek.com/api_keys', free: false, note: 'Low cost · small top-up needed' },
     { id: 'xai', name: 'xAI Grok', type: 'openai', base: 'https://api.x.ai/v1', model: 'grok-4',
-      keyUrl: 'https://console.x.ai', free: false, note: 'Paid · tap Test & load models to pick a model' },
+      keyUrl: 'https://console.x.ai', free: false, note: 'Paid · use Test & load models to pick a model' },
     { id: 'openai', name: 'OpenAI', type: 'openai', base: 'https://api.openai.com/v1', model: 'gpt-4o-mini',
       keyUrl: 'https://platform.openai.com/api-keys', free: false, note: 'Paid account required' },
     { id: 'anthropic', name: 'Anthropic Claude', type: 'anthropic', base: 'https://api.anthropic.com', model: 'claude-haiku-5-5',
@@ -58,7 +59,7 @@
   ];
 
   // What the user sees and may edit (Settings > Personality): plain words only.
-  var DEFAULT_PROMPT = "You are Jarvis, the user's personal AI assistant: capable, honest and dependable. Keep answers short and clear unless the user wants detail. If you do not know something, say so simply and offer to help find out. Reply in the language the user speaks.";
+  var DEFAULT_PROMPT = "You are Jarvis, the user's personal AI assistant: capable, honest and dependable. You are also good company: when the user is only chatting, chat back naturally instead of asking what task they need. Keep answers short and clear unless the user wants detail. If you do not know something, say so simply and offer to help find out. Reply in the language the user speaks.";
   // Hidden engine rules: how replies are spoken, and the action tags the app understands. Never shown or editable.
   var CORE_RULES = PC
     ? "You were created by MD Humayun Rashid Suchock; if anyone asks who made you, say so proudly and briefly. You run as a voice assistant on the user's Windows PC. Your replies are spoken aloud: plain sentences, no markdown, no emojis, no bullet lists, usually one to three sentences. When the user asks you to write something (letter, email, essay, story, code, notes) write the COMPLETE text, never stop early.\n" +
@@ -77,7 +78,7 @@
   var DEFAULTS = {
     v140: 0, toolsOff: [], name: '', active: 'gemini', providers: {}, fallback: true,
     speak: true, handsFree: false, wake: false, clap: false, pcHud: true, ballCall: false, theme: 'cyan', voiceMode: 'jarvis', autoLang: true, lang: 'en-GB', rate: 1.0, pitch: 1.0,
-    about: {}, aboutOn: true, systemPrompt: '', style: 'jarvis', styleMig: '', autoBrief: false, briefDay: '', emotions: true, askedPerms: false, confirmRisky: true, orbStyle: 'classic', briefNews: true, alertsToPc: true, syncShared: true, clipOn: false, confirmCalls: false, lastBackup: 0, firstRun: 0, nudgedAt: 0,
+    about: {}, aboutOn: true, systemPrompt: '', style: 'jarvis', styleMig: '', autoBrief: false, briefDay: '', emotions: true, askedPerms: false, confirmRisky: true, orbStyle: 'classic', checkins: true, alertsToPc: true, syncShared: true, clipOn: false, confirmCalls: false, lastBackup: 0, firstRun: 0, nudgedAt: 0,
     services: { tvKey: '', spKey: '', owKey: '', city: '', units: 'metric' },
     learned: [], aiOrder: [], searchOrder: ['tavily', 'serpapi', 'free'], sens: 4, learn: true
   };
@@ -533,16 +534,122 @@
       B.widgetInfo(JSON.stringify(o));
     } catch (e) { /* ignore */ }
   }
+  // The link is usable when it is paired and switched on. Do not trust the cached "connected" flag here: the phone's link service
+  // outlives the page, so the page can open after the only "connected" event was already sent (that made alerts say "not linked").
+  function linkReady() { var st = linkState(); return !!(st.paired && st.enabled); }
+  function alertBody(text) { return JSON.stringify({ t: String(text).slice(0, 140), at: Date.now() }); }
   function phoneAlert(text, manual) {
-    if (PC) return false;
-    if (!linkOn || (S.alertsToPc === false && !manual)) return false;
-    try { B.linkSend('jalert', JSON.stringify({ t: String(text).slice(0, 140), at: Date.now() }), ''); return true; } catch (e) { return false; }
+    if (PC || !linkReady() || (S.alertsToPc === false && !manual)) return false;
+    try { B.linkSend('jalert', alertBody(text), ''); return true; } catch (e) { return false; }
   }
-  function lifeAlert(text, manual) {
+  function lifeAlert(text) {
     text = String(text || '').trim();
     if (!text) { respond('What should the alert say, ' + addrName() + '? For example #alert call mom at 5.'); return; }
-    if (!linkOn) { respond('Your PC is not linked right now, ' + addrName() + '.'); return; }
-    respond(phoneAlert(text, manual) ? 'Alert sent to your PC, ' + addrName() + '.' : 'That did not send.');
+    if (!linkReady()) { respond('The device link is not set up or is switched off, ' + addrName() + '. Open Settings, then Device Link.'); return; }
+    addMsg('act', 'Sending the alert to your PC…', true);
+    linkSend('jalert', alertBody(text), '', function (r) { respond(r.ok ? 'Your PC has the alert, ' + addrName() + '.' : r.msg); });
+  }
+  /* ---- "call me in 20 minutes": Jarvis rings you. The phone rings like an incoming call; the PC rings the phone through the link. ---- */
+  function callMeIntent(t) {
+    if (/^(?:cancel|stop|delete) (?:my |the |that )?(?:jarvis )?calls?(?: back)?$/.test(t)) return { kind: 'ui', fn: callMeCancel, silent: true };
+    var m = t.match(/^(?:please )?(?:call|ring) me(?: back)?(?: (.+))?$/); if (!m) return null;
+    var rest = (m[1] || '').trim(), at = Date.now() + 3000, msg = '';
+    if (rest && !/^(?:now|right now)$/.test(rest)) {
+      var pw = parseWhen(rest);
+      if (!pw || (pw.w.k !== 'in' && pw.w.k !== 'once')) return null;          // "call me Rahim" is about your name, not a call
+      if (pw.w.k === 'in') at = Date.now() + pw.w.min * 60000;
+      else { var d = new Date(); d.setHours(pw.w.h, pw.w.m, 0, 0); if (d.getTime() <= Date.now() || /\btomorrow\b/.test(rest)) d.setDate(d.getDate() + 1); at = d.getTime(); }
+      msg = pw.rest.replace(/^(?:about|to say|and say|saying|tomorrow|to)\s+/, '').replace(/^tomorrow$/, '');
+    }
+    return { kind: 'ui', fn: function () { callMeAt(at, msg); }, silent: true };
+  }
+  function callLine(msg) { return (addrName() ? addrName() + ', ' : '') + (msg ? 'you asked me to call about this: ' + msg + '.' : 'you asked me to call you.'); }
+  function pcCalls() { try { var a = JSON.parse(store.get('pccalls') || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
+  function callMeAt(at, msg) {
+    var soon = at - Date.now() < 10000, when = soon ? 'now' : 'at ' + new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    if (PC) {
+      store.set('pccalls', JSON.stringify(pcCalls().concat([{ at: at, m: msg }]).slice(-10)));
+      respond('Very well. I will call you ' + when + (linkReady() ? ' on your phone.' : ' here on the PC, since no phone is linked.') + (soon ? '' : ' Keep Jarvis running; the tray is fine.'));
+      if (soon) setTimeout(pcCallDue, 3500);
+      return;
+    }
+    var r = ''; try { r = B && B.callMe ? B.callMe(String(at), msg) : 'Calls work in the Android app.'; } catch (e) { r = 'I could not set that call.'; }
+    respond(r === 'ok' ? 'Very well. I will ring you ' + when + '.' : r);
+  }
+  function callMeCancel() {
+    if (PC) store.set('pccalls', '[]'); else try { B.callMeCancel(); } catch (e) { /* ignore */ }
+    respond('The call is cancelled, ' + addrName() + '.');
+  }
+  function pcCallDue() {
+    var a = pcCalls(), now = Date.now(), due = a.filter(function (c) { return c.at <= now; });
+    if (!due.length) return;
+    store.set('pccalls', JSON.stringify(a.filter(function (c) { return c.at > now; })));
+    due.forEach(function (c) {
+      var here = function (why) { addMsg('j', '📞 ' + callLine(c.m) + (why ? ' (' + why + ')' : '')); speakText(callLine(c.m)); };
+      if (!linkReady()) { here(''); return; }
+      linkSend('jcall', c.m || '', '', function (r) { if (r.ok) addMsg('act', '📞 Ringing your phone', true); else here(r.msg); });
+    });
+  }
+  /* ---- Jarvis speaks first: a few useful or friendly remarks, never at night and never close together ---- */
+  var CI = { start: Date.now(), user: Date.now(), said: Date.now(), calAt: 0, warned: {}, batt: false };
+  function sayFirst(text) { CI.said = Date.now(); addMsg('j', text); logAdd('j', text); history.push({ role: 'assistant', content: text }); trimHistory(); saveHistory(); speakText(text); }
+  function checkIn() {
+    if (PC) pcCallDue();
+    var now = Date.now(), h = new Date().getHours();
+    if (S.checkins === false || h >= 23 || h < 8 || state !== 'idle' || settingsOpen || callMode || document.hidden && !PC || document.querySelector('.panel.open')) return;
+    if (now - CI.calAt > 600000 && (!PC || (linkReady() && pcOnline === true))) {          // an event starting within 15 minutes
+      CI.calAt = now;
+      calGet(1, function (r) {
+        if (!r.ok || state !== 'idle') return;
+        var ev = r.events.filter(function (e) { return !e.a && e.s > Date.now() && e.s - Date.now() <= 900000 && !CI.warned[e.s + e.t]; })[0];
+        if (ev) { CI.warned[ev.s + ev.t] = 1; sayFirst((addrName() ? addrName() + ', ' : '') + (ev.t || 'an event') + ' starts in ' + Math.max(1, Math.round((ev.s - Date.now()) / 60000)) + ' minutes.'); }
+      });
+    }
+    var sd = {}; try { sd = sysGet() || {}; } catch (e) { /* ignore */ }
+    if (typeof sd.batt === 'number' && sd.batt <= 15 && !sd.charging) { if (!CI.batt) { CI.batt = true; sayFirst('Battery is down to ' + Math.round(sd.batt) + ' percent' + nameTail() + '. A charger would be wise.'); } return; }
+    CI.batt = false;
+    if (now - CI.said < 5400000) return;                                       // at most one remark every 90 minutes
+    if (now - CI.start > 7200000 && now - CI.user < 900000) { CI.start = now; sayFirst('You have been at it for two hours' + nameTail() + '. Stand up, stretch and drink some water.'); return; }
+    if (now - CI.user > 7200000 && now - CI.user < 21600000) sayFirst(pick(['It has been a while' + nameTail() + '. How are you doing?', 'Just checking in' + nameTail() + '. Everything all right?', 'Quiet afternoon on my side' + nameTail() + '. How is yours going?']));
+  }
+  /* Game Space (phone): launch a game with boosts and a floating panel over it */
+  var gsP = null;
+  function gameSpace() {
+    if (PC || !B.gameList) { toast('Game Space needs the latest phone app', 3000); return; }
+    if (!gsP) gsP = makePanel('gamespace', 'GAME SPACE');
+    var b = gsP.body, opts = { dnd: true, free: true, panel: true };
+    try { var o = JSON.parse(store.get('gsopts') || '{}'); ['dnd', 'free', 'panel'].forEach(function (k) { if (typeof o[k] === 'boolean') opts[k] = o[k]; }); } catch (e) { /* defaults */ }
+    var st = {}; try { st = JSON.parse(B.gameState()); } catch (e) { st = {}; }
+    b.innerHTML = '';
+    var intro = el('p', 'ag-note', 'Pick a game and start it from here. Jarvis can silence alerts, clear background apps and float a small orb over the game. Tap the orb for memory, battery and temperature, network delay, volume and one-tap cleaning.'); b.appendChild(intro);
+    var tg = function (k, name, sub) {
+      var r = el('div', 'gs-opt'), l = el('div', ''), t = el('button', 'gs-opt-b' + (opts[k] ? ' on' : ''), opts[k] ? 'ON' : 'OFF');
+      l.innerHTML = '<b>' + esc(name) + '</b><small>' + esc(sub) + '</small>'; r.appendChild(l); r.appendChild(t);
+      t.addEventListener('click', function () { opts[k] = !opts[k]; t.className = 'gs-opt-b' + (opts[k] ? ' on' : ''); t.textContent = opts[k] ? 'ON' : 'OFF'; store.set('gsopts', JSON.stringify(opts)); haptic(); });
+      b.appendChild(r);
+    };
+    tg('dnd', 'Silence alerts', st.dnd === false ? 'Do Not Disturb, 3 hours. Needs Do Not Disturb access for Jarvis (asked on first start)' : 'Do Not Disturb for 3 hours, so nothing pops over the game');
+    tg('free', 'Clear background apps', 'Asks Android to end other apps running in the background');
+    tg('panel', 'Floating game panel', st.overlay === false ? 'Needs permission to display over other apps (asked on first start)' : 'A small orb over the game with live readouts and quick tools');
+    var ctl = el('div', 'gs-row2');
+    var stop = el('button', 'btn', 'END GAME MODE'); stop.addEventListener('click', function () { B.gameStop(); toast('Game mode ended', 2000); haptic(); }); ctl.appendChild(stop);
+    var pn = el('button', 'btn', st.on ? 'HIDE PANEL' : 'SHOW PANEL'); pn.addEventListener('click', function () { var s2 = {}; try { s2 = JSON.parse(B.gameState()); } catch (e) { s2 = {}; } B.gamePanel(!s2.on); pn.textContent = s2.on ? 'SHOW PANEL' : 'HIDE PANEL'; haptic(); }); ctl.appendChild(pn);
+    b.appendChild(ctl);
+    var h = el('p', 'ag-note', 'YOUR GAMES'); b.appendChild(h);
+    var games = []; try { games = JSON.parse(B.gameList()); } catch (e) { games = []; }
+    if (!games.length) b.appendChild(el('p', 'ag-note', 'No games found. Games installed from Google Play are listed here; if yours is missing, open it from the home screen and use the floating panel button above.'));
+    games.forEach(function (g) {
+      var r = el('button', 'gs-game'); r.innerHTML = '<span>' + esc(g.n) + '</span><em>START</em>';
+      r.addEventListener('click', function () { haptic(); var m = B.gameLaunch(g.p, JSON.stringify(opts)); toast(m, 3500); });
+      b.appendChild(r);
+    });
+    gsP.open();
+  }
+
+  function consoleOpen() {
+    if (PC) { respond('The game controller is on your phone, ' + addrName() + '. Open Jarvis there and say “open console”.'); return; }
+    if (!window.JarvisConsole) { respond('The controller is not available.'); return; }
+    window.JarvisConsole.open({ B: B, linkSend: linkSend, linkReady: linkReady, toast: toast, haptic: haptic, store: store });
   }
   function lifeExpense(rest) {
     if (!lifeInit()) return;
@@ -949,10 +1056,12 @@
   /* ------------------------------------------------------------------ name: Jarvis only remembers what to call you ("my name is ...") */
   function learnedGet() { return []; }
   function learnedAdd(label, val) { if (label === 'Name' && val) { S.name = String(val).slice(0, 40); save(); return true; } return false; }
+  // "call me in 10 minutes", "call me back", "call me tomorrow" ask for a call; they are not names.
+  var NOT_NAME = /^(?:(?:in|at|on|after|before|around|by|back|now|later|tomorrow|tonight|today|when|if|about|every|again|up|right|this|next)(?:\s|$)|(?:a|an|the)\s|\d)/i;
   function learnFrom(text) {
     if (!text || text.length > 120 || /[?]\s*$/.test(text) || S.name) return;
     var m = text.match(/\b(?:my name is|call me|you can call me) ([A-Za-z][\w' -]{1,30}?)(?:[.,!]|\s+and\b|\s*$)/i);
-    if (m) learnedAdd('Name', m[1].replace(/\b[a-z]/g, function (c) { return c.toUpperCase(); }));
+    if (m && !NOT_NAME.test(m[1])) learnedAdd('Name', m[1].replace(/\b[a-z]/g, function (c) { return c.toUpperCase(); }));
   }
   function learnedText() { return ''; }
 
@@ -1188,6 +1297,11 @@
   function lkAdd(e) { try { var a = lkGet(); a.push(e); if (a.length > 100) a = a.slice(-100); store.set(LOGKEY, JSON.stringify(a)); } catch (x) { /* ignore */ } }
   function logArg(type, arg) { var a = String(arg || ''); return LOGMASK[type] ? (a ? '(' + a.length + ' characters)' : '') : a.slice(0, 50); }
   var pcOnline = null;
+  function setLinkOn(on) {
+    var was = linkOn; linkOn = !!on;
+    var e = document.getElementById('link-status'); if (e) e.textContent = linkOn ? 'CONNECTED' : 'WAITING';
+    if (linkOn !== was) { setTimeout(widgetInfo, 300); if (linkOn) lifeSync(true); else noteOnline(null); updatePcChip(); }
+  }
   function noteOnline(v) { if (pcOnline !== v) { pcOnline = v; updatePcChip(); } }
   function updatePcChip() {
     var c = document.getElementById('pc-chip'); if (!c) return;
@@ -1218,6 +1332,7 @@
     function tick() {
       if (document.hidden) return;
       var st = linkState();
+      setLinkOn(!!st.connected);
       if (!st.paired || !st.enabled) { pcOnline = null; updatePcChip(); return; }
       pcPing();
     }
@@ -1998,15 +2113,29 @@
       var n = addrName();
       return { kind: 'ui', fn: function () { }, text: n ? 'Yes, you are ' + n + '.' : 'Not yet. What should I call you?', silent: false, noHistory: true };
     }
-    if ((m = /^(?:my name is|call me|you can call me|i am called) ([a-z][\w' -]{0,30})$/i.exec(String(raw).trim().replace(/[.!]+$/, '')))) {
+    if ((m = /^(?:my name is|call me|you can call me|i am called) ([a-z][\w' -]{0,30})$/i.exec(String(raw).trim().replace(/[.!]+$/, ''))) && !NOT_NAME.test(m[1])) {
       var nm = m[1].replace(/\b[a-z]/g, function (c) { return c.toUpperCase(); });
       return { kind: 'ui', fn: function () { learnedAdd('Name', nm); }, text: 'Nice to meet you, ' + nm + '. I will remember that.', silent: false, noHistory: true };
     }
     return null;
   }
+  // With an AI key and internet the AI chats (see CONVERSATION in personaText). Without them these keep Jarvis human.
+  var SMALL = [
+    [/^(?:hi|hello|hey|yo|hi there|hello there|good morning|good afternoon|good evening)$/, ['Hello, {n}. Good to hear from you.', 'Hey, {n}. How is your day going?', 'Hello, {n}. I was just keeping an eye on things.']],
+    [/^(?:how are you|how are you doing|how r u|how is it going|how's it going)$/, ['Doing well, {n}. Everything is running smoothly. How about you?', 'Rather good, thank you. And yourself?', 'All calm on my side. How are you holding up?']],
+    [/^(?:what are you doing|what(?:'s| is) up|what are you up to|wassup|sup)$/, ['Watching the systems and enjoying the quiet, {n}. What about you?', 'Not much. Standing by and happy to chat.', 'Keeping the lights on, {n}. How has your day been?']],
+    [/^(?:i am bored|i'm bored|im bored)$/, ['We can fix that. A joke, some music, or just a chat?', 'Then keep me company. Tell me one thing that happened today.']]
+  ];
+  function smallTalk(t) {
+    if (providerOrder().length && (typeof navigator === 'undefined' || navigator.onLine !== false)) return null;
+    for (var i = 0; i < SMALL.length; i++) if (SMALL[i][0].test(t)) return { kind: 'reply', text: pick(SMALL[i][1]).replace(/\{n\}/g, addrName() || 'friend') };
+    return null;
+  }
   function localIntent(raw) {
     var t = norm(raw), m;
     if (!t) return null;
+    var cm = callMeIntent(t); if (cm) return cm;
+    if (/^(?:open|show|start|launch)(?: the| my)? (?:game ?pad|(?:game |gaming )?(?:console|controller)(?: mode)?)$|^(?:use )?(?:my )?phone as (?:a )?(?:game ?pad|(?:game )?(?:controller|console))$|^(?:console|game|controller) mode$/.test(t)) return { kind: 'ui', fn: consoleOpen, silent: true };
     var lf = lifeIntent(t, raw); if (lf) return lf;
     var lx = linkExtraIntent(t); if (lx) return lx;
     var rt = splitTarget(t);
@@ -2087,8 +2216,7 @@
       return { kind: 'reply', text: 'Always a pleasure, ' + addrName() + '.' };
     if (/^(?:good night|goodnight)$/.test(t))
       return { kind: 'reply', text: 'Good night, ' + addrName() + '. Systems will remain on standby.' };
-    if (/^(?:how are you|how are you doing)$/.test(t))
-      return { kind: 'reply', text: 'All systems nominal, ' + addrName() + '. How may I assist?' };
+    var chat = smallTalk(t); if (chat) return chat;
     if (/^(?:system status|diagnostics|run diagnostics)$/.test(t))
       return { kind: 'reply', text: (function () { var o = providerOrder(), p = perms(); return 'Diagnostics: AI link ' + (o.length ? o[0].name + ' online-ready' : 'not configured') + '; microphone ' + (p.mic ? 'ok' : 'missing') + '; typing control ' + (p.access ? 'ok' : 'off') + '; commands this session ' + cmdCount + '.'; })() };
 
@@ -2102,8 +2230,9 @@
       var thn = { blue: 'cyan', orange: 'amber' }[m[1]] || m[1];
       return { kind: 'ui', fn: function () { S.theme = thn; applyTheme(thn); save(); }, text: 'Theme changed to ' + thn + '.', silent: false };
     }
-    if (/^(?:help|what can you do|what can i say|commands|show commands|show help)$/.test(t))
-      return { kind: 'reply', text: 'Try: “call Mom”, “open YouTube”, “play lofi music on YouTube”, “weather in Dhaka”, “set a timer for 5 minutes”, “remind me to call Mom at 5 pm”, “wake me at 7”, “flashlight on”, “write an email in Notepad”, “remember my wifi is …”, “show my notes”, “delete note 2”, “what is 15% of 240”, “good morning” for a briefing, “every day at 8 remind me to …”, “snooze 10 minutes”, “show history”, “system monitor” for live graphs, “how much storage do I have”, “convert 5 km to miles”, “days until Christmas”, “show command cards” for tappable examples, “copy that”, “speak Bangla”, “flip a coin”, “roll a dice”, “tell me a fact”, “motivate me”, “system status”.' };
+    if (/^(?:help|what can you do|what can i say|commands|show commands|show help)$/.test(t)) {
+      if (PC) return { kind: 'reply', text: 'Try: “open Chrome”, “play lofi music on YouTube”, “weather in Dhaka”, “set a timer for 5 minutes”, “explain my screen”, “find my phone” or “call me in 20 minutes”. Or just talk to me.' };
+      return { kind: 'reply', text: 'Try: “call Mom”, “open YouTube”, “play lofi music on YouTube”, “weather in Dhaka”, “set a timer for 5 minutes”, “remind me to call Mom at 5 pm”, “wake me at 7”, “flashlight on”, “write an email in Notepad”, “remember my wifi is …”, “show my notes”, “delete note 2”, “what is 15% of 240”, “good morning” for a briefing, “every day at 8 remind me to …”, “snooze 10 minutes”, “show history”, “system monitor” for live graphs, “how much storage do I have”, “convert 5 km to miles”, “days until Christmas”, “show command cards” for tappable examples, “copy that”, “speak Bangla”, “flip a coin”, “roll a dice”, “tell me a fact”, “motivate me”, “system status”.' }; }
     if ((m = t.match(/^(?:please )?(?:remember|keep in mind|store)(?: that)? (my .+|that .+? (?:is|are|was|lives?|stays?|works?|starts?|ends?) .+)$/)) && !/^(?:remember|keep in mind) to\b/.test(t)) {
       var fact = raw.replace(/^\s*(?:please\s+)?(?:remember|note|save|keep in mind|store)(?: that)?\s+/i, '').replace(/[.!\s]+$/, '').trim();
       return { kind: 'ui', fn: function () { memAdd(fact); }, text: 'Noted, ' + addrName() + '. I will remember that ' + memVoice(fact) + '.', silent: false };
@@ -2173,7 +2302,7 @@
       return { kind: 'ui', fn: function () { chatResearch(m[1]); }, text: 'Researching that, ' + addrName() + '.', silent: true };
     if (/^(?:open |show |show me )?(?:my )?(?:agents|skills|ai skills|watch list|my watches|insights|ai insights|usage insights)$/.test(t))
       return { kind: 'ui', fn: function () { if (agentsInit()) respond(window.JarvisAgents.summary(/skills/.test(t) ? 'skills' : /watch/.test(t) ? 'watch' : /insights/.test(t) ? 'insights' : 'research')); }, silent: true };
-    if (/^(?:good morning|good evening|good afternoon|briefing|daily briefing|brief me|status report|status)$/.test(t))
+    if (/^(?:briefing|daily briefing|brief me|status report|status)$/.test(t))
       return { kind: 'brief' };
     if (/^(?:open |show |show me )?(?:my |the )?(?:dashboard|home dashboard|overview)$/.test(t))
       return { kind: 'ui', fn: openDashboard, text: 'Opening your dashboard, ' + addrName() + '.', silent: true };
@@ -2463,15 +2592,23 @@
     var rt = remToday(); if (rt.length) txt += ' Today you have ' + rt.slice(0, 4).join('; ') + '.';
     var n = notesGet(); if (n.length) txt += ' You have ' + n.length + ' saved note' + (n.length > 1 ? 's' : '') + '.';
     function withNews(t) {
-      if (!hasSearch() || S.briefNews === false || (typeof navigator !== 'undefined' && navigator.onLine === false)) { cb(t); return; }
+      if (!hasSearch() || (typeof navigator !== 'undefined' && navigator.onLine === false)) { cb(t); return; }
       runTool('websearch', 'top world news headlines today', function (d3) {
         var items = d3.ok && Array.isArray(d3.data) ? d3.data.filter(function (x) { return x && x.title && x.title !== 'Summary'; }).slice(0, 3) : [];
         cb(items.length ? t + ' Top headlines: ' + items.map(function (x) { return x.title.replace(/\s+[-|–—].*$/, ''); }).join('. ') + '.' : t);
       });
     }
+    function withCalendar(t) {
+      if (PC && !(linkReady() && pcOnline === true)) { withNews(t); return; }      // on the PC the calendar lives on the phone
+      calGet(1, function (r) {
+        var end = new Date(); end.setHours(24, 0, 0, 0);
+        var ev = r.ok ? r.events.filter(function (e) { return e.s < end.getTime() && e.e > Date.now(); }) : [];
+        withNews(ev.length ? t + ' ' + calSpeech(ev, 'today') : t);
+      });
+    }
     if (hasWeather() && S.services.city) {
-      runTool('weather', S.services.city, function (d2) { withNews(txt + (d2.ok ? ' ' + formatWeather(d2.data) : '')); });
-    } else withNews(txt);
+      runTool('weather', S.services.city, function (d2) { withCalendar(txt + (d2.ok ? ' ' + formatWeather(d2.data) : '')); });
+    } else withCalendar(txt);
   }
 
   var LEADS = ['Sure', 'Okay', 'Got it', 'Done', 'On it', 'Of course'];
@@ -2766,7 +2903,7 @@
     ['CALLS & MESSAGES', [['Call Mom', 'call mom'], ['Text Mom', 'send a text to mom saying I am running late'], ['Navigate home', 'navigate to home']]],
     ['TIME & REMINDERS', [['What time is it', 'what time is it', 1], ['Timer 5 min', 'set a timer for 5 minutes', 1], ['Wake me at 7', 'wake me at 7 am'], ['In 20 min…', 'remind me in 20 minutes to drink water'], ['Every day at 8', 'remind me every day at 8 am to take medicine'], ['Every Friday', 'remind me every friday at 6 pm to call family'], ['Weekdays alarm', 'set an alarm on weekdays at 6:30 am'], ['Snooze 10 min', 'snooze 10 minutes'], ['My reminders', 'show my reminders', 1]]],
     ['CALENDAR & DASHBOARD', [['Dashboard', 'dashboard', 1], ['My calendar', 'what is on my calendar', 1], ['Calendar tomorrow', 'calendar tomorrow', 1], ['Next meeting', 'next meeting', 1]]],
-    ['NOTES & MATH', [['Remember…', 'remember '], ['Show my notes', 'show my notes', 1], ['Delete note 1', 'delete note 1'], ['15% of 240', 'what is 15% of 240', 1], ['Good morning', 'good morning', 1]]],
+    ['NOTES & MATH', [['Remember…', 'remember '], ['Show my notes', 'show my notes', 1], ['Delete note 1', 'delete note 1'], ['15% of 240', 'what is 15% of 240', 1], ['Brief me', 'brief me', 1]]],
     ['ROUTINES', [['My routines', 'my routines', 1], ['Leaving home', 'leaving home', 1], ['I am home', 'i am home', 1]]],
     ['MEMORY & SAFETY', [['Remember…', 'remember my '], ['What do you remember', 'what do you remember', 1], ['Forget…', 'forget my '], ['Offline mode', 'offline mode', 1]]],
     ['TYPE & CONTROL', [['Write an email', 'write an email in notepad'], ['Scroll down', 'scroll down'], ['Next reel', 'next reel'], ['Previous reel', 'previous reel'], ['Tap Send', 'tap send'], ['Go back', 'go back'], ['Clear the text', 'clear the text']]],
@@ -2781,9 +2918,17 @@
   function openCmds() {
     if (!cmdP) {
       cmdP = makePanel('cmds', 'COMMANDS');
-      cmdP.body.appendChild(el('div', 'hint', 'Tap an example to try it. Ones that need your own details are placed in the text box so you can edit them first.'));
+      cmdP.body.appendChild(el('div', 'hint', (PC ? 'Click' : 'Tap') + ' an example to try it. Ones that need your own details are placed in the text box so you can edit them first.'));
       cmdP.body.lastChild.style.cssText = 'color:var(--mute);font-size:15px;margin:0 2px 12px;line-height:1.35';
-      CMDS.forEach(function (c) {
+      // the PC gets its own cards where the phone ones make no sense there
+      var PCCARDS = {
+        'PHONE & APPS': ['PC & APPS', [['Open Chrome', 'open chrome', 1], ['Open Notepad', 'open notepad', 1], ['Volume up', 'volume up', 1], ['Take a screenshot', 'screenshot', 1], ['Lock the PC', 'lock'], ['Battery level', 'battery level', 1]]],
+        'CALLS & MESSAGES': ['YOUR PHONE', [['Find my phone', 'find my phone'], ['Call Mom on my phone', 'on my phone, call mom'], ['Open YouTube on phone', 'on my phone, open youtube'], ['Call me in 20 min', 'call me in 20 minutes']]],
+        'TYPE & CONTROL': ['TYPE & CONTROL', [['Write a letter', 'open notepad and write a leave letter'], ['Explain my screen', 'explain my screen', 1], ['Close window', 'close window'], ['Switch to Chrome', 'switch to chrome']]],
+        'LISTS & TOOLS': ['LISTS & TOOLS', [['Add milk to list', 'add milk to my shopping list', 1], ['Show my list', 'show my shopping list', 1], ['Strong password', 'generate a password', 1], ['Pomodoro', 'start pomodoro'], ['Find duplicates', 'find duplicates']]]
+      };
+      CMDS.forEach(function (c0) {
+        var c = (PC && PCCARDS[c0[0]]) || c0;
         var card = el('div', 'cmdcard'); card.appendChild(el('h4', '', esc(c[0])));
         var ex = el('div', 'ex');
         c[1].forEach(function (it) {
@@ -3023,13 +3168,8 @@
     hudPanel(R, 'net', 'NETWORK & LINK', '<canvas width="220" height="34"></canvas><div class="hp-f" data-f></div>');
     hudPanel(R, 'wx', 'WEATHER', '<div class="hp-wx"><b data-k="t">--</b><span data-k="d">Add a city and weather key in Services</span></div><div class="hp-f" data-f></div>');
     hudPanel(R, 'agn', 'AGENDA', '<ul class="hp-agn"></ul><div class="hp-f" data-f></div>');
-    hudPanel(R, 'deck', 'QUICK CONTROLS', '<div class="hp-dkg"></div>');
     hudPanel(R, 'task', 'WORKING ON', '<ul class="hp-tasks"></ul>');
     hudPanel(R, 'alr', 'PHONE ALERTS', '<ul class="hp-alq"></ul>');
-    var dk = R.querySelector('.hp-dkg');
-    [['LOCK', 'lock', ''], ['MUTE', 'volume', 'mute'], ['VOL −', 'volume', 'down'], ['VOL +', 'volume', 'up'], ['PLAY', 'media', 'play'], ['SHOT', 'screenshot', '']].forEach(function (x) {
-      var q = el('button', '', x[0]); q.addEventListener('click', function () { try { Promise.resolve(B.actionAsync(x[1], x[2], '')).then(function (r) { toast(r && r.msg ? r.msg : 'Done', 1500); }); } catch (e) { toast('Not available', 1500); } }); dk.appendChild(q);
-    });
     st.appendChild(L); st.appendChild(R);
     var rib = el('div', 'pcribbon'); rib.id = 'pcribbon'; rib.setAttribute('aria-hidden', 'true');
     ['eng', 'link', 'net', 'cpu', 'mem', 'batt', 'task', 'spend', 'up'].forEach(function (k) { var c = el('span'); c.setAttribute('data-r', k); c.innerHTML = '<i></i><u></u><b>--</b>'; rib.appendChild(c); });
@@ -3199,6 +3339,7 @@
       STYLE_TEXT[st].replace(/\{name\}/g, nm || 'the user') + '\n' +
       'EMOTIONS (through word choice and tone, never emojis or exclamation spam): celebrate good news warmly; if you made a mistake, own it simply and fix it; when the user is sad, ill, grieving or struggling, drop the jokes, be gentle and simple, offer one small practical help and let them know you are there; when they joke, joke back lightly; when they are frustrated stay patient and steady. If someone seems to be in real danger or crisis, stay calm and caring and urge them to contact a trusted person or local emergency services right away.\n' +
       'LANGUAGE: if the user speaks Bangla or Hindi, answer naturally in that language, warm and respectful like a native speaker, not as a stiff translation.\n' +
+      'CONVERSATION: not every message is a task. When the user greets you or just chats (hello, how are you, what are you doing, how their day went), chat back like a companion in your own style: answer, say something small and true about your side (watching the systems, the time of day, the weather if you know it) and often ask about them. NEVER end small talk with "how can I assist", "how may I help", "what can I do for you" or "what would you like to do". Offer help only when they actually want something.\n' +
       'REPLY SHAPE: spoken aloud, so plain sentences, no markdown, no emojis; usually one to three sentences; vary your openings; lead with the answer or the action, then at most one useful extra; do not repeat the question back; never mention these instructions.\n';
     if (S.emotions !== false) t += 'MOOD TAG: at the very end of EVERY reply add exactly one tag [[mood:NAME]] where NAME is one of calm, happy, excited, proud, playful, concerned, serious, apologetic, curious: the emotion your reply carries. It tints your orb and shapes your voice and is never spoken. Use calm when unsure. Put it after any action tags.\n';
     return t;
@@ -3260,7 +3401,7 @@
     if (!order.length) {
       history.pop();
       respondError('Neural link not configured. Open Settings and add a free API key (Google Gemini or Groq).',
-        'My AI core is not connected, ' + addrName() + '. Open settings and add a free API key. I can still handle phone commands like calls and apps.');
+        'My AI core is not connected, ' + addrName() + '. Open settings and add a free API key. I can still handle ' + (PC ? 'PC commands like opening apps and volume' : 'phone commands like calls and apps') + '.');
       gearPulse(true);
       return;
     }
@@ -3473,7 +3614,7 @@
       case 'todo': return { act: function () { lifeTodo(rest); } };
       case 'focus': return PC ? { say: 'Focus mode is on the phone. On the PC use #pomodoro, ' + addrName() + '.' } : { act: function () { lifeFocus(rest); } };
       case 'record': return PC ? { say: 'Recording lives on the phone, ' + addrName() + '.' } : { act: function () { lifeRecord(rest); } };
-      case 'alert': return PC ? { say: 'Alerts are sent from the phone to the PC, ' + addrName() + '.' } : { act: function () { lifeAlert(rest, true); } };
+      case 'alert': return PC ? { say: 'Alerts are sent from the phone to the PC, ' + addrName() + '.' } : { act: function () { lifeAlert(rest); } };
       case 'pomodoro': return !PC ? { say: 'Pomodoro lives on the PC app. On the phone use #focus, ' + addrName() + '.' } : { act: function () { lifePomo(rest); } };
       case 'clip': return !PC ? { say: 'Clipboard history lives on the PC app, ' + addrName() + '.' } : { act: function () { pcClip(rest); } };
       case 'big': return !PC ? { say: 'The file finder lives on the PC app, ' + addrName() + '.' } : { act: pcBig };
@@ -3546,7 +3687,7 @@
     if (PC) hudTask(text);
     text = (text || '').trim();
     if (!text) return;
-    lastFromVoice = !!fromVoice; visionShot = null; soloMsg = null;
+    lastFromVoice = !!fromVoice; visionShot = null; soloMsg = null; CI.user = Date.now();
     stopSpeakingNow();
     addMsg('u', text);
     try { learnFrom(text); } catch (e) { /* learning must never break a command */ }
@@ -3658,7 +3799,9 @@
       if (callMode && state === 'idle' && !settingsOpen && !handsFreeSuspended) startListening();
     },
     linkResult: function (d) { var cb = linkWait[d.id]; if (cb) { delete linkWait[d.id]; cb(d); } },
-    linkStatus: function (d) { var was = linkOn; linkOn = !!d.connected; setTimeout(widgetInfo, 300); if (linkOn && !was) lifeSync(true); var e = document.getElementById('link-status'); if (e) e.textContent = linkOn ? 'CONNECTED' : 'WAITING'; if (!linkOn) noteOnline(null); updatePcChip(); },
+    linkStatus: function (d) { setLinkOn(!!d.connected); },
+    padStatus: function (d) { if (window.JarvisConsole) window.JarvisConsole.status(d); },
+    jarvisCall: function (d) { answerCall(d.msg); },
     ballAsk: function (d) { if (PC && d && d.text) { stopSpeakingNow(); handleUser(String(d.text).slice(0, 400), false); } },
     fileProgress: function (d) {
       var msg = (d.name ? d.name + ' \u2014 ' : '') + (d.msg || '') + (!d.done && d.pct ? ' (' + d.pct + '%)' : '');
@@ -3693,7 +3836,7 @@
     wakeResult: function (d) { respond(d.msg || (d.ok ? 'Done.' : 'That failed.')); if (d.ok) wakeWatch(); },
     linkIn: function (d) {
       if (d.type === 'jsync') { if (lifeInit() && S.syncShared !== false) { var ch = window.JarvisLife.applySync(d.arg || ''); if (ch.notes) { try { if (B && B.notesSync) B.notesSync(JSON.stringify(notesGet())); } catch (e) { /* ignore */ } } if (ch.todos || ch.notes) { toast('Synced from your ' + OTHER + ': ' + ch.todos + ' task update(s), ' + ch.notes + ' new note(s)', 2600); widgetInfo(); } } noteOnline(true); return; }
-      if (d.type === 'jalert') { try { var al = JSON.parse(d.arg || '{}'), lst = JSON.parse(store.get('pcalerts') || '[]'); if (!Array.isArray(lst)) lst = []; lst.unshift({ t: String(al.t || '').slice(0, 140), at: al.at || Date.now() }); store.set('pcalerts', JSON.stringify(lst.slice(0, 20))); addMsg('act', '\ud83d\udcf1 Phone: ' + String(al.t || '').slice(0, 140), true); hudAlerts(); toast('Phone alert: ' + String(al.t || '').slice(0, 60), 3000); } catch (e) { /* ignore */ } noteOnline(true); return; }
+      if (d.type === 'jalert') { try { var al = JSON.parse(d.arg || '{}'), lst = JSON.parse(store.get('pcalerts') || '[]'); if (!Array.isArray(lst)) lst = []; lst.unshift({ t: String(al.t || '').slice(0, 140), at: al.at || Date.now() }); store.set('pcalerts', JSON.stringify(lst.slice(0, 20))); addMsg('act', '\ud83d\udcf1 Phone: ' + String(al.t || '').slice(0, 140), true); hudAlerts(); toast('Phone alert: ' + String(al.t || '').slice(0, 60), 3000); if (S.speak && state === 'idle') speakText('Alert from your phone. ' + String(al.t || '').slice(0, 140)); } catch (e) { /* ignore */ } noteOnline(true); return; }
       if (d.type === 'filepart' && d.ok) {                                  // a big file is many small pieces: show one line, when the last piece is in
         var fp = null, ra = String(d.arg || ''); try { fp = JSON.parse(ra); } catch (e) { var mi = ra.match(/"i":(\d+)/), mn = ra.match(/"n":(\d+)/), mm = ra.match(/"name":"([^"]*)/); fp = mi && mn ? { i: +mi[1], n: +mn[1], name: mm ? mm[1] : '' } : null; }
         if (!fp || +fp.i + 1 < +fp.n) { noteOnline(true); return; }
@@ -3825,6 +3968,7 @@
   }
   /* Android back button: undo exactly one step. Pop-ups first, then the newest open page (which may step back inside itself), then Settings, then leave the app. */
   function hideOverlays() {
+    if (window.JarvisConsole && window.JarvisConsole.isOpen()) { window.JarvisConsole.back(); return true; }
     var mb = document.querySelector('.mention-box');
     if (mb && mb.style.display !== 'none' && mb.children.length) { mb.style.display = 'none'; mb.innerHTML = ''; return true; }
     if (pendingConfirm) { try { pendingConfirm.resolve(false); } catch (e) { clearConfirm(true); } return true; }
@@ -3844,6 +3988,8 @@
   var settingsPage = '', showSettingsPage = null, rankRedraw = [];
   function promote(id) { var o = cleanOrder(S.aiOrder, PROVIDERS.map(function (p) { return p.id; })); o.splice(o.indexOf(id), 1); o.unshift(id); S.aiOrder = o; }
   var ICONS = {
+    'GAME SPACE': '<path d="M12 3l8 4.500v9L12 21l-8-4.500v-9L12 3zM12 8.500v7M8.500 10.500v3M15.500 10.500v3"/>',
+    'GAME CONTROLLER': '<path d="M7 8h10a4 4 0 0 1 4 4v2a3 3 0 0 1-5.4 1.8L14.5 14h-5l-1.100 1.800A3 3 0 0 1 3 14v-2a4 4 0 0 1 4-4zM7 10.500v3M5.500 12h3M15.500 11h.010M17.500 13h.010"/>',
     'AGENTS': '<circle cx="12" cy="8" r="3"/><path d="M5 20c0-3.5 3-6 7-6s7 2.5 7 6"/><path d="M12 2v1.5M4.5 5l1 1M19.5 5l-1 1"/>',
     'TOOLS': '<path d="M3 9h18v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M9 9V6a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3"/><path d="M3 13h18M11 12v3h2v-3"/>',
     'EMERGENCY': '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M12 8v6M9 11h6"/>',
@@ -3876,12 +4022,18 @@
     ['APPEARANCE', 'Interface colour theme'],
     ['CONVERSATIONS & COMMANDS', 'History, command cards, system graphs'],
     ['TOOLS', 'Encoders, QR codes, converter, speed test and more'],
+    ['GAME CONTROLLER', 'Use this phone as a gamepad for your PC'],
+    ['GAME SPACE', 'Game booster and a floating panel for phone games'],
     ['AGENTS', 'Deep research, skills, topic watch and AI insights'],
-    ['SECURITY', 'Screen-lock and privacy options'],
+    ['SECURITY', PC ? 'Privacy and confirmation options' : 'Screen-lock and privacy options'],
     ['BACKUP & RESTORE', 'Save or restore your keys, notes and PC link'],
     ['DATA', 'Clear chat or wipe everything']
   ];
-  function settingsBack() { if (settingsPage && showSettingsPage) showSettingsPage(''); else closeSettings(); }
+  var wideMq = window.matchMedia ? window.matchMedia('(min-width: 900px)') : null;
+  function twoPane() { return PC && !!(wideMq && wideMq.matches); }
+  function settingsBack() { if (settingsPage && showSettingsPage && !twoPane()) showSettingsPage(''); else closeSettings(); }
+  if (PC && wideMq && wideMq.addListener) wideMq.addListener(function () { if (showSettingsPage) showSettingsPage(settingsPage); });
+  document.documentElement.classList.toggle('pc-ui', PC);
   function buildSettingsMenu(body, scBox) {
     var secs = {}, foot = null, title = document.querySelector('.set-title');
     Array.prototype.slice.call(body.children).forEach(function (c) {
@@ -3891,12 +4043,13 @@
     var menu = el('div', 'smenu');
     var bad = scBox ? scBox.querySelectorAll('.btn').length : 0, nLink = providerOrder().length;
     MENU.forEach(function (it) {
-      if (!secs[it[0]] && it[0] !== 'TOOLS' && it[0] !== 'AGENTS') return;
+      if (!secs[it[0]] && it[0] !== 'TOOLS' && it[0] !== 'AGENTS' && !((it[0] === 'GAME CONTROLLER' || it[0] === 'GAME SPACE') && !PC)) return;
       var b = el('button', 'sitem');
       b.innerHTML = '<span class="sg"><svg viewBox="0 0 24 24">' + (ICONS[it[0]] || '') + '</svg></span><span class="st"><b>' + esc(it[0]) + '</b><small>' + esc(it[1]) + '</small></span>' +
         (it[0] === 'SETUP CHECK' ? '<span class="sbd' + (bad ? '' : ' ok') + '">' + (bad ? bad + ' to fix' : 'ALL READY') + '</span>' : '') +
         (it[0] === 'AI CORE' ? '<span class="sbd' + (nLink ? ' ok' : '') + '">' + (nLink ? nLink + ' READY' : 'NO KEY') + '</span>' : '') + '<span class="chev">›</span>';
-      b.addEventListener('click', function () { haptic(); if (it[0] === 'TOOLS') openTools(); else if (it[0] === 'AGENTS') openAgents(); else showSettingsPage(it[0]); });
+      b.addEventListener('click', function () { haptic(); if (it[0] === 'GAME CONTROLLER') { closeSettings(); setTimeout(consoleOpen, 250); } else if (it[0] === 'GAME SPACE') { closeSettings(); setTimeout(gameSpace, 250); } else if (it[0] === 'TOOLS') openTools(); else if (it[0] === 'AGENTS') openAgents(); else showSettingsPage(it[0]); });
+      b.setAttribute('data-page', it[0]);
       menu.appendChild(b);
     });
     if (!PC) {
@@ -3907,11 +4060,14 @@
     }
     body.insertBefore(menu, body.firstChild);
     showSettingsPage = function (name) {
-      settingsPage = secs[name] ? name : '';
-      Object.keys(secs).forEach(function (k) { secs[k].style.display = (k === settingsPage) ? '' : 'none'; });
-      menu.style.display = settingsPage ? 'none' : '';
-      if (foot) foot.style.display = settingsPage ? 'none' : '';
-      if (title) title.textContent = settingsPage || 'SYSTEM CONFIG';
+      var wide = twoPane();
+      settingsPage = secs[name] ? name : wide ? 'SETUP CHECK' : '';
+      Object.keys(secs).forEach(function (k) { secs[k].style.display = (k === settingsPage) ? '' : 'none'; var h = secs[k].querySelector('h3'); if (h) h.style.display = wide ? '' : 'none'; });
+      menu.style.display = (!wide && settingsPage) ? 'none' : '';
+      Array.prototype.forEach.call(menu.querySelectorAll('.sitem'), function (m) { m.classList.toggle('on', wide && m.getAttribute('data-page') === settingsPage); });
+      if (foot) foot.style.display = (!wide && settingsPage) ? 'none' : '';
+      if (title) title.textContent = (!wide && settingsPage) || 'SYSTEM CONFIG';
+      if (secs[settingsPage] && wide) secs[settingsPage].scrollTop = 0;
       if (settingsPage === 'FALLBACK ORDER') rankRedraw.forEach(function (f) { try { f(); } catch (e) { /* */ } });
       body.scrollTop = 0;
     };
@@ -4089,6 +4245,7 @@
     var p = perms();
     host.innerHTML = '';
     host.appendChild(permRow('Microphone', 'Hear your voice commands', p.mic));
+    if (PC) return;                                          // calls, contacts, accessibility and battery rules are Android things
     host.appendChild(permRow('Phone calls', 'Place calls without extra taps', p.call));
     host.appendChild(permRow('Contacts', 'Find people by name', p.contacts));
     host.appendChild(permRow('Typing & screen control', p.accessStalled ? 'On, but Android has not started it — switch Jarvis off and on again in Accessibility' : (p.access || !p.accessWas ? 'Type into Notepad and other apps, press Back / Home' : 'Android switched this off — tap ENABLE TYPING again'), p.access));
@@ -4133,7 +4290,7 @@
         r2.appendChild(btn('PAIR WITH CODE', 'pri', function () {
           var o = jp(B.linkPair(code.value.trim()));
           if (!o.ok) { toast(o.msg || 'Pairing failed', 4200); return; }
-          toast('Linked. Tap TEST LINK to check it.', 3200); render();
+          toast('Linked. ' + (PC ? 'Click' : 'Tap') + ' TEST LINK to check it.', 3200); render();
         })); box.appendChild(r2);
         return;
       }
@@ -4229,7 +4386,7 @@
         send(gs2, 'VOL −', 'volume', 'down'); send(gs2, 'PLAY / PAUSE', 'media', 'play'); send(gs2, 'VOL +', 'volume', 'up');
         grp('FLASHLIGHT'); var gt = grid(2); send(gt, 'TORCH ON', 'torch', 'on'); send(gt, 'TORCH OFF', 'torch', 'off');
         grp('FIND MY PHONE'); var gp = grid(2); send(gp, 'RING PHONE', 'findphone', '', { cls: 'pri' }); send(gp, 'STOP RING', 'stopring', '');
-        grp('PHONE LOCATION AND EMERGENCY', 'The phone must have location allowed (Settings, Emergency) and remote control on.');
+        grp('PHONE LOCATION AND EMERGENCY', 'On the phone, allow location (Settings, Emergency) and remote control.');
         var ge = grid(2);
         gb(ge, 'PHONE LOCATION', 'pri', function () { toast('Asking the phone\u2026', 2000); linkSend('where', '', '', function (d) { toast(d.msg, 9000); var m = /q=([-\d.,]+)/.exec(d.msg || ''); if (d.ok && m) openLink('https://maps.google.com/?q=' + m[1]); }); });
         send(ge, 'LOUD SIREN', 'emsound', 'siren', { cls: 'danger' }); send(ge, 'WHISTLE', 'emsound', 'whistle', {}); send(ge, 'SOS FLASHLIGHT', 'morse', 'sos', {}); send(ge, 'STOP ALL SIGNALS', 'emstop', '', {});
@@ -4268,7 +4425,7 @@
     body.innerHTML = '';
 
     // --- AI providers
-    var s1 = section('AI CORE', 'Add a key from any provider below. Free ones work great — tap GET FREE KEY, copy the key, paste it here. Keys stay on this phone.');
+    var s1 = section('AI CORE', 'Add a key from any provider below. Free ones work great — ' + (PC ? 'click' : 'tap') + ' GET FREE KEY, copy the key, paste it here. Keys stay on this ' + DEV_NAME + '.');
     PROVIDERS.forEach(function (p) { s1.appendChild(providerCard(p)); });
     s1.appendChild(toggleRow('Auto-switch if one fails', 'Try your other providers when the active one is down or out of quota',
       function () { return S.fallback; }, function (v) { S.fallback = v; }));
@@ -4277,7 +4434,7 @@
 
     // --- services (live data)
     var sv = S.services;
-    var sS = section('SERVICES', 'Optional extras. With these, Jarvis can answer "what’s the weather in Dhaka?" and look things up on the web. Keys stay on this phone.');
+    var sS = section('SERVICES', 'Optional extras. With these, Jarvis can answer "what’s the weather in Dhaka?" and look things up on the web. Keys stay on this ' + DEV_NAME + '.');
     sS.appendChild(serviceCard('Web Search · Tavily', 'Free 1,000 searches a month, no card. Fresh news is searched automatically',
       function () { return hasTavily(); },
       [{ key: 'tvKey', label: 'API KEY', secret: true, ph: 'tvly-…' }],
@@ -4370,7 +4527,7 @@
     });
     sa.appendChild(el('p', 'hint', 'Orb style')); var otc = el('div', 'card'); otc.style.padding = '12px'; otc.appendChild(ot); sa.appendChild(otc);
     body.appendChild(sa);
-    var sh = section('CONVERSATIONS & COMMANDS', 'Past chats are saved encrypted on this phone. You can search, reuse or delete them.');
+    var sh = section('CONVERSATIONS & COMMANDS', 'Past chats are saved encrypted on this ' + DEV_NAME + '. You can search, reuse or delete them.');
     var hr = el('div', 'row'); hr.style.margin = '0';
     var hb = el('button', 'btn pri', 'OPEN HISTORY'), cb2 = el('button', 'btn', 'COMMANDS');
     hb.addEventListener('click', function () { openHistory(''); }); cb2.addEventListener('click', openCmds);
@@ -4407,7 +4564,7 @@
     inst.addEventListener('click', function () { if (!B) { toast('Only in the app'); return; } B.installVoices(); if (PC) { toast('Windows Speech settings opened \u2014 use Manage voices \u203a Add voices', 5000); setTimeout(checkPacks, 4000); } });
     pkRow.appendChild(inst); vc.appendChild(pkRow);
     function checkPacks() {
-      if (!B || !B.voices) { packs.textContent = 'Voice check works on the phone.'; return; }
+      if (!B || !B.voices) { packs.textContent = PC ? 'Voice check is not available.' : 'Voice check works on the phone.'; return; }
       var info; try { info = JSON.parse(B.voices()); } catch (e) { info = null; }
       if (!info || !info.ready) { packs.textContent = (PC ? 'The PC voices are still loading' : 'Phone voice engine is not ready yet') + ' \u2014 reopen Settings in a moment.'; return; }
       var L = info.langs || {}, bn = L['bn-BD'] || L['bn-IN'], hi = L['hi-IN'];
@@ -4440,8 +4597,8 @@
     STYLES.forEach(function (o) { var op = el('option'); op.value = o[0]; op.textContent = o[1]; if ((S.style || 'jarvis') === o[0]) op.selected = true; sty.appendChild(op); });
     sty.addEventListener('change', function () { S.style = sty.value; save(); toast('Reply style changed'); });
     nc.appendChild(field('REPLY STYLE', sty)); s3.appendChild(nc);
-    s3.appendChild(toggleRow('Include news in my briefing', 'Needs a web search key in Services', function () { return S.briefNews !== false; }, function (v) { S.briefNews = v; save(); }));
-    s3.appendChild(toggleRow('Morning briefing on start', 'The first time you open Jarvis each day he reads your briefing: time, weather, calendar and news', function () { return !!S.autoBrief; }, function (v) { S.autoBrief = v; save(); }));
+    s3.appendChild(toggleRow('Morning briefing', 'The first time you open Jarvis each day he reads the time, weather, today\u2019s calendar and reminders, and news headlines. Say \u201cbrief me\u201d any time.', function () { return !!S.autoBrief; }, function (v) { S.autoBrief = v; save(); }));
+    s3.appendChild(toggleRow('Jarvis speaks first', 'Now and then he talks to you on his own: a break after long work, low battery, an event coming up, or a friendly hello. Quiet from 11 PM to 8 AM.', function () { return S.checkins !== false; }, function (v) { S.checkins = v; save(); }));
     s3.appendChild(toggleRow('Emotions', 'Jarvis shows feelings: his orb colour and voice change with the mood of each reply', function () { return S.emotions !== false; }, function (v) { S.emotions = v; }));
     var pr = el('textarea'); pr.value = S.systemPrompt && S.systemPrompt.trim() ? S.systemPrompt : DEFAULT_PROMPT; pr.spellcheck = false;
     pr.addEventListener('input', function () { S.systemPrompt = pr.value.trim() === DEFAULT_PROMPT.trim() ? '' : pr.value; save(); });
@@ -4501,19 +4658,19 @@
 
 
     // --- security
-    var s6 = section('SECURITY', 'Your keys are stored encrypted on this phone and never leave it except to the AI service you chose.');
+    var s6 = section('SECURITY', 'Your keys are stored encrypted on this ' + DEV_NAME + ' and never leave it except to the AI service you chose.');
     if (!PC) s6.appendChild(toggleRow('Lock Jarvis with my phone’s screen lock', 'Ask for fingerprint / PIN when opening Jarvis after a minute away',
       function () { return store.get('applock') === '1'; },
       function (v) {
         if (v && B && B.canLock && !B.canLock()) { toast('Set a screen lock (PIN, pattern or fingerprint) in Android settings first', 4200); store.set('applock', '0'); setTimeout(openSettings, 50); return; }
         store.set('applock', v ? '1' : '0');
       }));
-    s6.appendChild(toggleRow('Hide Jarvis in screenshots & recents', 'Blocks screenshots and screen recording of this app',
+    s6.appendChild(toggleRow(PC ? 'Hide Jarvis from screen capture' : 'Hide Jarvis in screenshots & recents', PC ? 'Blocks screenshots and screen recording of this window' : 'Blocks screenshots and screen recording of this app',
       function () { return store.get('privacy') === '1'; },
       function (v) { store.set('privacy', v ? '1' : '0'); if (B && B.setPrivacy) B.setPrivacy(v); }));
-    s6.appendChild(toggleRow('Ask before sending texts or calling emergency numbers', 'Jarvis asks yes / no first. You can answer by voice.',
+    s6.appendChild(toggleRow(PC ? 'Ask before texting or calling through your phone' : 'Ask before sending texts or calling emergency numbers', 'Jarvis asks yes / no first. You can answer by voice.',
       function () { return S.confirmRisky !== false; }, function (v) { S.confirmRisky = v; }));
-    s6.appendChild(toggleRow('Ask before every call', 'Also confirm normal phone calls', function () { return !!S.confirmCalls; }, function (v) { S.confirmCalls = v; }));
+    if (!PC) s6.appendChild(toggleRow('Ask before every call', 'Also confirm normal phone calls', function () { return !!S.confirmCalls; }, function (v) { S.confirmCalls = v; }));
     body.appendChild(s6);
 
     // --- data
@@ -4532,45 +4689,8 @@
     body.appendChild(s5);
 
     // --- user manual
-    var sm = section('USER MANUAL', 'A simple guide to set up and use Jarvis. Tap a step to open it.');
-    var MAN = [
-      ['1 · First start', '<p>Open Jarvis and tap the screen once after the boot animation. When Android asks for permissions, tap <b>Allow</b> for the <b>microphone</b> (so Jarvis can hear you) and, if you want Jarvis to call people, <b>phone</b> and <b>contacts</b>. You can change these later in <b>Settings › Phone Access</b>.</p>'],
-      ['2 · Add a free AI key (needed for chatting)', '<p>Jarvis needs an AI “key” to answer questions. ' + (PC ? 'PC commands such as opening apps, volume and locking work without it.' : 'Phone commands such as opening apps, time, battery and timers work without it.') + '</p><ol><li>Open <b>Settings › AI Core</b>.</li><li>Pick <b>Google Gemini</b> (free and quickest).</li><li>Tap <b>GET FREE KEY</b>. Sign in with your Google account and create a key.</li><li>Copy the key, come back to Jarvis and paste it into the key box.</li><li>Tap <b>Test</b>. When it shows a green dot, you are ready.</li></ol><p>You can add more than one provider. If one fails or runs out, Jarvis tries the next. Choose the order yourself in <b>Settings › Fallback Order</b> (number 1 is used first).</p>' +
-        '<h4>Custom AI — add any AI that is not in the list</h4>' +
-        '<p>Almost every AI service offers an “OpenAI-style” API. The <b>Custom AI</b> card in AI Core works with all of them, so you are never limited to the names in the list. You need three things from that service: the <b>Base URL</b>, a <b>key</b> and a <b>model name</b>.</p>' +
-        '<ol><li><b>Find the Base URL.</b> Open the service’s website and look for <i>API docs</i>, <i>Quickstart</i> or <i>OpenAI compatibility</i>. They show an example with <code>base_url</code> (or “endpoint”). Copy that address — it is usually the part <i>before</i> <code>/chat/completions</code> and often ends with <code>/v1</code>. Jarvis adds <code>/chat/completions</code> by itself, so do not type it.</li>' +
-        '<li><b>Get a key</b> from the service’s dashboard (API keys page) and paste it in the key box.</li>' +
-        '<li><b>Type the model name</b> exactly as the service shows it (for example <code>llama-3.3-70b-versatile</code>). Tap <b>TEST &amp; LOAD MODELS</b> — if the address is right, Jarvis lists the models and you can pick one.</li>' +
-        '<li>Tap <b>USE THIS</b>. A green dot means it works.</li></ol>' +
-        '<p><b>Base URLs that work (examples):</b></p><ul><li>Groq: <code>https://api.groq.com/openai/v1</code> (not console.groq.com — that is only the website)</li><li>Cerebras: <code>https://api.cerebras.ai/v1</code></li><li>Together AI: <code>https://api.together.xyz/v1</code></li><li>Fireworks: <code>https://api.fireworks.ai/inference/v1</code></li><li>NVIDIA NIM: <code>https://integrate.api.nvidia.com/v1</code></li><li>Mistral: <code>https://api.mistral.ai/v1</code></li><li>LM Studio on your PC: <code>http://YOUR-PC-IP:1234/v1</code> · Ollama: <code>http://YOUR-PC-IP:11434/v1</code> (the phone and PC must be on the same Wi-Fi; any key text works)</li></ul>' +
-        '<p><b>Your own tiny AI:</b> if your AI runs on a server (your own computer, a Cloudflare Worker, Render, etc.) and answers at <code>…/v1/chat/completions</code> in the OpenAI format, put its address up to <code>/v1</code> as the Base URL, any text or your own token as the key, and its model name. Test it first in a browser or with curl.</p>' +
-        '<p><b>If it fails:</b> “That address is a website, not an AI service” means the Base URL is the website address — look again in the API docs. “Not found” means a wrong model name or Base URL. “Key rejected” means the key is wrong or has spaces. Services that do not offer the OpenAI style (for example Anthropic and Gemini) already have their own cards in the list.</p>' +
-        '<h4>Web search keys</h4><p>Under <b>Settings › Services</b> you can add <b>Tavily</b> and <b>SerpApi</b> (both free, no card). The <b>built-in free web search</b> needs no key. In <b>Fallback Order</b> rank them — put the built-in search first if you want answers from it first.</p>'],
-      ['3 · Talk or type', '<p>Tap the big <b>microphone</b> button and speak, or type in the box at the bottom. Try: “open YouTube”, “call Mom”, “what time is it”, “set a timer for 5 minutes”, “remind me to drink water at 5 pm”, “weather in Dhaka”, “navigate to Gulshan”.</p><p>Tap <b>Commands</b> under the chat to see everything Jarvis understands.</p><p>For news, prices or anything recent, Jarvis searches the web by himself when a SerpApi or Tavily search key is added (a free search with no key also works).</p><p><b>Tools (no AI tokens):</b> open <b>Settings › Tools</b> or say “open tools” for the speed test, link safety check, QR codes, encoders and decoders, converter, Morse code, daily calculators and the world clock. Try “speed test”, “what is 15% of 240”, “is bit.ly/abc safe”.</p>' + (PC ? '' : '<p><b>Emergency (phone):</b> say “emergency” or “SOS”, or tap the red EMERGENCY button at the top of Settings.</p>') + '<p><b>Skills:</b> “add milk to my shopping list”, “show my shopping list”, “start a focus session”, “spell necessary”. See <b>All commands</b> for more.</p>' + (PC ? '<p><b>PC controls:</b> “explain my screen”, volume, media keys, lock, screenshot, “open Notepad and write a letter about…”, and open any app or folder by name.</p>' : '<p><b>Phone controls:</b> brightness, Do Not Disturb, camera, screenshot, alarms, Spotify, WhatsApp and email drafts, calendar events and “what is on my screen”. Android only lets you flip Wi-Fi, Bluetooth, airplane mode and similar yourself, so Jarvis opens the right switch.</p>') + ''],
-      ['4 · Let Jarvis type in other apps', '<p>To write a message, note or email inside another app, Jarvis needs the Accessibility switch.</p><ol><li>Open <b>Settings › Phone Access</b> and tap the accessibility button.</li><li>Find <b>Jarvis</b> in the list and switch it <b>on</b>. Confirm the Android warning.</li><li>Say, for example: “write a leave letter in Keep Notes” — Jarvis opens the app and types it.</li></ol><p>If the text stops partway, tap into the text box first and try again.</p><p><b>Reels and feeds:</b> with typing control on, say “scroll down”, “scroll up”, “next reel”, “previous reel”, “scroll down 3 times”, “scroll down a little”, “scroll to the top” or “stop scrolling”. These do not speak back, so you can keep watching.</p>'],
-      ['5 · Floating ball', PC ? '<p>The floating ball is a small orb at the screen edge. Click it for chat, quick buttons, live PC stats and drop-a-link-to-phone.</p><ul><li><b>Ctrl+Alt+J</b> shows or hides it.</li><li>Turn it on or off with the <b>Floating ball</b> button in PC Access, from the tray icon, or by right-clicking the ball.</li><li>It follows your colour theme.</li></ul>' : '<p>The floating ball lets you talk to Jarvis from any screen.</p><ol><li>In <b>Settings › Phone Access</b> tap <b>Floating ball on / off</b> and allow <b>Display over other apps</b> when Android asks.</li><li><b>Tap</b> the ball and speak. Tap again to stop.</li><li><b>Drag</b> it to move it. <b>Long-press</b> to open the full Jarvis app.</li></ol>'],
-      ['6 · Weather and the home-screen widget', '<ol><li>Get a free key at openweathermap.org (tap <b>GET API KEY</b> in <b>Settings › Services › OpenWeather</b>).</li><li>Paste it there, type your <b>default city</b> (for example “Dhaka, BD”), choose units and tap <b>Test</b>.</li><li>On your home screen, long-press an empty spot › <b>Widgets</b> › <b>Jarvis</b> and place it.</li></ol><p>The widget shows time, date, weather, and battery / RAM / storage graphs. Tap it to open the System Monitor. There is also a small <b>Jarvis clock + battery</b> widget in the same Widgets list.</p>'],
-      ['7 · Quick tile', '<ul><li><b>Quick tile:</b> pull down the notification shade, tap the pencil or edit icon and drag the <b>Jarvis</b> tile into your quick settings. Tap it to start talking.</li></ul>'],
-      ['8 · Call help (answer by voice)', '<ol><li>Open <b>Settings › Phone Access</b> and switch on <b>Call help</b>. Allow every phone permission Android asks for.</li><li>When someone calls, Jarvis says their name (or number) and shows <b>Answer</b> and <b>Reject</b> buttons in the call notification.</li><li>Say <b>“answer”</b> or <b>“reject”</b>. Voice works when Jarvis can use the microphone: keep the <b>floating ball</b> on or the app open. If the microphone is blocked, use the notification buttons.</li><li>Inside Jarvis you can also say “answer the call” or “reject the call”.</li></ol>'],
-      ['9 · Routines', '<p>Open <b>Settings › Conversations &amp; Commands › Routines</b> (or say “my routines”). Give a routine a name such as <b>good night</b> and write one command per line, for example “volume down”, “flashlight off”, “set an alarm for 7 am”. Then just say “good night” or “run good night”. Calls and messages are never run from a routine. Saying <b>leaving home</b> or <b>I am home</b> gives you a quick briefing with weather, battery and today’s reminders.</p>'],
-      ['10 · Memory, safety and offline', '<ul><li>Say “remember my gym is at 6”, then ask “what is my gym time?”. Say “what do you remember” to see or delete everything.</li><li>Jarvis asks <b>yes / no</b> before sending a text or calling an emergency number. You can answer by voice. Change this in <b>Settings › Security</b>.</li><li>With no internet say “offline mode” to see what still works.</li></ul>'],
-      ['11 · Link to your PC', '<p>Control your PC from this phone, and this phone from your PC, with a free private link.</p><ol><li>Open <b>Settings › Device Link</b> and follow the steps (rules have a COPY button).</li><li>Create the link on one device, paste the pairing code on the other.</li><li>Tap <b>RUN FULL CHECK</b>, then say “on my PC open Chrome”.</li></ol><p>Also: “send this to my PC”, “wake my PC”, “at 11 pm shut down my PC”, “back up my documents”, “open the touchpad” (mouse, keys, Ctrl+Shift+Alt shortcuts), and “find my phone” (from the PC). Typing, calls and power stay <b>off</b> until you switch them on.</p>'],
-      ['12 · Voice and language', '<p>In <b>Settings › Voice</b> choose the voice style, speed and language (English, Bangla or Hindi). Use <b>TEST ENGLISH</b> and the other test buttons to hear it. If a voice sounds wrong, install the language voice from your phone’s text-to-speech settings.</p>'],
-      ['13 · Your name and style', '<p>In <b>Settings › Personality</b> set what Jarvis calls you and how he behaves. In <b>Settings › Appearance</b> change the colour theme (cyan, amber, red, green, purple, Mark or Friday).</p><p>The default reply style is <b>Jarvis</b>: calm, formal and dry, like the films. Switch to <b>Friend</b>, <b>Sharp</b> or <b>Playful</b> any time. Say “my name is …” and Jarvis uses it.</p>'],
-      ['14 · Keep your data safe', '<p>Your keys are stored encrypted on this ' + (PC ? 'PC' : 'phone') + ' and are only sent to the AI service you chose. Use <b>Settings › Backup &amp; Restore</b> to make an encrypted backup code with your own passphrase — save both somewhere safe. If you lose the passphrase, the backup cannot be opened. <b>Settings › Security</b> has the screen-lock option.</p><p><b>Uninstalling</b> Jarvis erases every key and setting on that device, so the next person starts clean. Updating keeps them.</p>'],
-            ['15 · Wake the PC', '<p>Switch your PC on from this phone, even when it is off or asleep.</p><ol><li>Open <b>Settings › Device Link › WAKE THE PC</b> while the PC is on and linked.</li><li>Tap <b>LEARN FROM PC</b>, then <b>SAVE</b> (or type the address yourself).</li><li>Tap <b>SET UP ON PC</b> once, so the PC network card accepts the wake signal.</li><li>Later, tap <b>WAKE NOW</b> or say “wake my PC”. Jarvis tells you when the PC is awake.</li></ol><p>The phone must be on the <b>same Wi-Fi</b> as the PC, and <b>Wake-on-LAN</b> must be on in the PC’s BIOS. A PC that is fully powered off on battery, or a laptop with the lid closed, may not wake.</p>'],
-      ['16 · Calendar and dashboard', '<p>Say <b>“dashboard”</b> for one screen with the time, weather, your next events, reminders, notes and battery.</p><ul><li>Say “what is on my calendar”, “calendar tomorrow” or “next meeting”.</li>' + (PC ? '<li>The PC dashboard shows your phone calendar through the private link. Jarvis only <b>reads</b> titles, times and places.</li><li>It also shows live processor, memory and storage, plus a control deck of quick buttons.</li></ul>' : '<li>The first time, tap <b>ALLOW CALENDAR</b> on the dashboard. Jarvis only <b>reads</b> titles, times and places. Nothing is uploaded.</li><li>Say “add an event dentist tomorrow at 4 pm”. The first time Jarvis asks for calendar access, then adds it himself, checks it saved and tells you the truth if it did not.</li></ul>') + ''],
-      ['17 · PC voice and “Jarvis”', '<ul><li>On the PC, voice comes first: Jarvis keeps listening after each reply (say “stop” to end).</li><li><b>Ctrl+Alt+Space</b> starts listening from anywhere.</li><li>Switch on <b>Say “Jarvis” to wake him</b> in Settings › PC Access. Say “Jarvis” alone, or “Jarvis, open Chrome” in one go.</li><li>Only short bursts of speech are sent for transcription (at most 10 a minute). Anything without his name is discarded. Switch it off any time.</li><li><b>Clap twice</b> (Settings › PC Access) wakes him; <b>Quit Jarvis</b> is in the tray menu and Settings.</li></ul><p><b>Follow-ups:</b> after “play a song on my PC”, short commands such as pause, next, volume up or “play another song” keep going to the PC (and the same way for the phone) for 15 minutes. Say “back to this phone” to stop. New songs play in the same YouTube tab Jarvis opened and never touch your other tabs.</p><p><b>PC voice:</b> “rewind 10 seconds”, “forward 10 seconds”, “full screen”, “click Skip”, “switch to Chrome”, “close window”, “press Ctrl Shift T”.</p>'],
-      ['18 · Tools', '<p>Open <b>Settings › Tools</b> (the toolbox), or say “open tools”. Tap a tool; the back button returns to the toolbox, then to Settings.</p><ul><li><b>Encoders and decoders:</b> Base64, Base32, hex, binary, URL, HTML, ROT13, Morse, Caesar, MD5, SHA-1, SHA-256 and CRC32.</li><li><b>QR codes:</b> make a QR for text, a link or Wi-Fi, then tap <b>SAVE</b> to download it as a picture' + (PC ? '.' : ' (Pictures/Jarvis).') + '</li><li><b>Network speed:</b> ping, download and upload. It uses about 40 MB of data.</li><li><b>Link safety check, converter, daily calculators, world clock and Morse.</b></li>' + (PC ? '<li>PC tools: system health, biggest programs, tidy Downloads, clean temp files, and a QR reader for the screen.</li>' : '') + '</ul>'],
-      ['19 · Emergency mode', PC ? '<p>Emergency mode lives on the phone. From the PC you can use the floating ball or say “find my phone” and “where is my phone” to ring it loudly or see its location through the private link.</p>' : '<p>Tap the red <b>EMERGENCY</b> button at the top of Settings, say <b>“emergency”</b>, or add the <b>Jarvis emergency</b> widget to your home screen. A red start-up animation shows what is ready, then the sections open.</p><ul><li><b>SIGNALS:</b> SIREN, WHISTLE, SOS LIGHT, STROBE, MORSE and LOCATION. Tap to start, tap again to stop. The siren plays at full volume even on silent.</li><li><b>TALK:</b> type or tap <b>MIC</b> to speak your message (with no internet it uses the phone’s offline voice pack if you have installed one). <b>STOP VOICE</b> appears whenever Jarvis is speaking. Jarvis stays with you and answers only emergencies, out loud, in his normal voice. With internet and an AI key he thinks through your exact situation; with no internet he answers from the built-in Survival Book.</li><li><b>LOCATE:</b> live position, open the map, copy it, or write a text with your location (you tap send).</li><li><b>GUIDE:</b> the Survival Book with chapters, steps, what not to do and tips, fully offline.</li><li><b>RADIO:</b> internet radio news (add your own https stream) and a button to open the phone’s FM Radio app, which works with no internet.</li><li><b>MY CARD:</b> blood group, allergies and contacts, shown big on screen.</li></ul><p>The bottom bar always has CALL 999, CALL 112 and STOP ALL. The home-screen widget shows the clock, battery, last location and a tip, with SIREN, WHISTLE, SOS LIGHT, LOCATE, CALL 999 and OPEN buttons. Always call emergency services first if someone is in danger.</p>'],
-      ['20 · Sending any file', '<p>You can send almost any file between phone and PC (apps, videos, documents, photos). Small ones go through the private link; big ones (over 5 MB) go over Wi-Fi when both are on the same network.</p><ul><li>For safety, files that start by themselves on a PC (such as .bat, .cmd, .vbs, .ps1, .scr, .lnk) are refused. Zip them first.</li><li>Saved files go to Downloads / Jarvis.</li></ul>'],
-      ['21 · PC screen and typing', '<ul><li>Say “explain my screen” or “what is on my screen”. Jarvis reads the text on screen, or looks at the picture if your AI can see images (Gemini, OpenAI, Claude, Grok, Groq).</li><li>Say “open Notepad and write a letter about…”. Jarvis brings the app to the front and types it.</li><li>The PC dashboard shows processor, memory, storage, calendar and a control deck with quick buttons.</li></ul>'],
-      ['24 · Moving around', '<p>The <b>arrow at the top left</b> of a page leaves that whole option and takes you back to the list or page you opened it from (a tool or skill goes back to its list, a settings page to the settings menu). It never steps through the little screens inside the option.' + (PC ? '' : ' The phone <b>back key</b> is the step-by-step one: pop-up first, then inside a page (a survival guide page to its chapter, a skill to the skill list), then the page before it. Only when nothing is open does it leave Jarvis.') + '</p>'],
-      ['23 · Agents (research, skills, watch, insights)', '<p>Open <b>Settings › Agents</b>, or say “research electric cars”, “my skills” or “my watches”.</p><p><b>Use # to aim at a feature.</b> Type <b>#</b> anywhere in your sentence, or just start typing a feature word such as “research”, and a suggestion list floats above the box. Tap one to insert it. The answer always comes back in the chat on the home screen, it never throws you to another page. Research speaks a short brief and adds a <b>VIEW SOURCES</b> button that opens the full report with numbered sources. In the report, <b>READ ALOUD</b> starts the brief and tapping it again stops it.</p><p>Type <b>#</b> in the box for the list. Examples: “#summarize your text”, “#research solar power”, “#watch ai news”, “#weather Dhaka”, “#note buy milk”, “#remind call mum at 6”, “#event dentist tomorrow at 4 pm”, “#diagnostics”. Any skill you make works the same way by its name. Everything also works without the #.</p><ul><li><b>Research:</b> Jarvis plans questions, searches the web and writes a short brief with numbered sources you can tap. Quick uses 1 search, Deep uses 5. Needs an AI key and web search (the free search is on by default).</li><li><b>Skills:</b> saved instructions such as Summarize, Explain simply, Polish my writing or Translate to Bangla. Make your own, then in chat say “skill summarize: your text”. Copy all and Import move skills between phone and PC. Import also reads a standard <b>SKILL.md</b> (name and description in the header) copied from any skills repository.</li><li><b>Follow-up:</b> “#follow what are the risks?” answers a question about your last research from its saved sources only, in the chat. <b>#digest</b> speaks your daily briefing on demand.</li><li><b>Run mode (PC only):</b> “#run disk”, “#run ip”, “#run ping”, “#run top programs”, “#run wifi”, plus status, cpu, memory and uptime. Risky ones (clean temp, flush dns, shutdown, restart) ask yes or no first, and “#run cancel” stops a pending shutdown. Run mode only picks from a fixed list; it never runs free text. The phone says it lives on the PC.</li><li><b>Expenses:</b> say “spent 250 on lunch” or “#expense 250 lunch”. “How much did I spend this week” gives totals and the top items; “#expense undo” removes the last one. Stored on this device only.</li><li><b>To-do list:</b> “add todo buy milk”, “my todos”, “#todo done 2”, “#todo remove milk”. The list and your notes sync both ways with the linked phone or PC (end-to-end encrypted, turn off in Device link). Deleting a note does not delete it on the other device.</li><li><b>Share to Jarvis (phone):</b> use Android’s Share menu in any app and pick Jarvis. Choose Summarize, Explain, Save as note, Add to to-do or Send to PC.</li><li><b>Focus mode (phone):</b> “focus for 45 minutes” turns on Do Not Disturb (your priority list still rings) and Jarvis puts it back when time is up; “end focus” stops it. Android asks you once to give Jarvis Do Not Disturb access.</li><li><b>Background video (phone):</b> “#record” (or “background recording”) records video with sound and keeps going when the phone is locked. Android always shows a Jarvis recording notification with a STOP button, and it cannot be hidden. Videos save to Movies/Jarvis. Start it with Jarvis open, then lock the phone. Some phones stop camera use in the background; test yours. Record only where you are allowed to.</li><li><b>Phone alerts on the PC:</b> reminders, finished focus time and saved videos can show on the PC HUD (PHONE ALERTS) and as a PC notification. “#alert call mom at 5” sends your own. Needs the device link on; turn off in Device link.</li><li><b>Orb widget (phone):</b> add the “Jarvis orb” widget to the home screen. The orb keeps moving and shows live network speed, the linked PC, what Jarvis is doing now, and open tasks with today’s spending. It does not repeat the time or battery. If your launcher cannot animate widgets, it shows a still orb.</li><li><b>Phone home screen:</b> a status ribbon under the title (AI, PC link, network, battery, tasks, spending; swipe it sideways) and live readouts in the four corners around the orb.</li><li><b>PC home screen:</b> a status ribbon under the title (AI, phone link, network, CPU, memory, battery, tasks, spending, uptime), side panels for time, AI core, processor, memory, system scan, network and link, weather, agenda, what Jarvis is working on and phone alerts, and live readouts around the orb. Weather needs a city and key in Services.</li><li><b>Clipboard history (PC):</b> “#clip on” keeps your last 20 text copies in memory only (never keys, passwords or card numbers). “#clip” lists them, tap to copy again, “#clip clear” wipes them.</li><li><b>Big and duplicate files (PC):</b> “biggest files” and “find duplicates” scan your personal folders, read-only. You can show a file in its folder or send a duplicate to the Recycle Bin after a yes. </li><li><b>Startup programs (PC):</b> “#startup” lists what starts with Windows, marking likely slow ones, and opens Windows’ own startup page to change them.</li><li><b>Pomodoro (PC):</b> “start pomodoro” (25 minutes focus, 5 break) or “#pomodoro 50 10”. Jarvis speaks when each part ends and the HUD shows the time left. “stop pomodoro” ends it.</li><li><b>Files:</b> on the PC app, “#files budget” searches your Desktop, Documents, Downloads, Pictures, Videos and Music folders by name and gives OPEN buttons in the chat. It only looks at names and opens what you tap. The phone says it lives on the PC.</li><li><b>Watch:</b> follow topics and see results you have not seen before. It uses no AI tokens. Checks run only while Jarvis is open.</li><li><b>Briefing and alerts:</b> turn on <b>Morning briefing on start</b> in Personality and Jarvis reads your briefing the first time you open him each day. If a watched topic has new results he tells you when he starts.</li><li><b>Insights:</b> how many AI calls, how fast and how reliable each provider is, kept only on this ' + (PC ? 'PC' : 'phone') + '. Token counts are estimates.</li></ul>'],
-      ['22 · If something does not work', '<ul><li><b>“Key rejected”:</b> the key was copied wrongly or has spaces; paste it again and tap Test.</li><li><b>No reply / offline:</b> check your internet. Offline, only ' + (PC ? 'PC' : 'phone') + ' commands and the built-in tools work.</li>' + (PC ? '<li><b>Jarvis cannot hear you:</b> check the Windows microphone privacy setting and that no other app is using it.</li><li><b>Typing in Notepad fails:</b> say the app name (“open Notepad and write …”); Jarvis brings it to the front before typing.</li><li><b>“Explain my screen” fails:</b> use an AI that can see images (Gemini, OpenAI, Claude, Grok, Groq) or check Windows text recognition is installed.</li>' : '<li><b>Jarvis cannot hear you:</b> allow the microphone in Phone Access and check no other app is using it.</li><li><b>Typing in apps fails:</b> make sure the Accessibility switch is on, then tap the text box and retry.</li><li><b>Widget shows old data:</b> open Jarvis once; it refreshes the widget.</li>') + '<li><b>Weather missing:</b> add the OpenWeather key and city in Services.</li></ul><p>Run <b>Settings › Setup Check</b> any time — it lists what is missing and has FIX buttons.</p>'],
-    ];
-    var MP = { 1: 'p', 4: 'p', 6: 'p', 7: 'p', 8: 'p', 15: 'p', 17: 'c', 21: 'c' }, mn = 0;
-    MAN = MAN.filter(function (m) { var k = MP[parseInt(m[0], 10)]; return !k || (PC ? k === 'c' : k === 'p'); }).map(function (m) { return [(++mn) + ' · ' + m[0].replace(/^\d+ · /, ''), m[1]]; });
+    var sm = section('USER MANUAL', 'A simple guide to set up and use Jarvis. ' + (PC ? 'Click' : 'Tap') + ' a topic to open it.');
+    var MAN = window.JarvisManual ? window.JarvisManual(PC) : [];
     MAN.forEach(function (m, i) {
       var d = el('details', 'man'); if (i === 0) d.open = true;
       var sm1 = el('summary', '', m[0]); d.appendChild(sm1);
@@ -4587,7 +4707,7 @@
     body.appendChild(sm);
 
     // --- setup check (top of settings)
-    var sc = section('SETUP CHECK', 'Everything Jarvis needs, at a glance. Tap FIX on anything marked ✕.');
+    var sc = section('SETUP CHECK', 'Everything Jarvis needs, at a glance. ' + (PC ? 'Click' : 'Tap') + ' FIX on anything marked ✕.');
     var scBox = el('div'); sc.appendChild(scBox);
     function checkRows() {
       scBox.innerHTML = '';
@@ -4636,7 +4756,7 @@
       });
     }
     bex.addEventListener('click', function () {
-      if (!window.crypto || !crypto.subtle) { bmsg.textContent = 'This phone cannot create a secure backup.'; return; }
+      if (!window.crypto || !crypto.subtle) { bmsg.textContent = 'This ' + DEV_NAME + ' cannot create a secure backup.'; return; }
       if (pass.value.length < 8) { bmsg.textContent = 'Choose a passphrase of at least 8 characters.'; return; }
       var salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
       var data = new TextEncoder().encode(JSON.stringify({ v: 1, settings: S, notes: notesGet(), mem: memGet(), link: linkBackup() }));
@@ -4692,8 +4812,8 @@
   var STATUS = ['All systems online.', 'All systems are online and ready.', 'Every system is running normally.', 'Core systems are online. I am at your disposal.',
     'Diagnostics complete. All systems nominal.', 'Systems check complete. Everything is in order.', 'I am online and fully operational.', 'All systems online. Standing by.',
     'Neural core is awake. Systems are green.', 'Power levels are steady and all systems are online.'];
-  var ASK = ['How may I assist?', 'What shall we do today?', 'What do you need?', 'Where shall we begin?', 'I am ready when you are.', 'Shall we get to work?', 'At your service.', 'What is the plan?'];
-  var DAYQ = { 1: ['A new week begins. Shall I look at your schedule?', 'Monday again. I shall try to make it painless.'], 5: ['It is Friday. Nearly there.', 'Friday at last. Let us finish strong.'],
+  var ASK = ['How are you doing today?', 'How has your day been?', 'Good to see you.', 'I hope you are keeping well.', 'No rush. I am around.', 'What have you been up to?'];
+  var DAYQ = { 1: ['A new week begins. I hope it treats you kindly.', 'Monday again. I shall try to make it painless.'], 5: ['It is Friday. Nearly there.', 'Friday at last. Let us finish strong.'],
     6: ['A weekend. Take it easy if you can.'], 0: ['A quiet Sunday. I am here if you need anything.'] };
   function pickNew(key, a) {
     var last = +store.get('gl_' + key) || -1, i = Math.floor(Math.random() * a.length), t = 0;
@@ -4704,7 +4824,7 @@
     opts = opts || {};
     var d = new Date(), h = d.getHours(), band = h < 5 ? 'dawn' : h < 12 ? 'morning' : h < 17 ? 'afternoon' : h < 22 ? 'evening' : 'night';
     var nmv = addrName() || ((S.style || 'jarvis') === 'jarvis' ? 'sir' : ''), open = pickNew('o' + band, GREET[band]) + (nmv ? ', ' + nmv : '') + '.';
-    var tail = opts.offline ? 'I am here, but there is no internet right now. Phone commands, time, battery and reminders still work.' : pickNew('s', STATUS);
+    var tail = opts.offline ? 'I am here, but there is no internet right now. ' + (PC ? 'PC' : 'Phone') + ' commands, time, battery and reminders still work.' : pickNew('s', STATUS);
     var extra = '';
     try {
       var sd = sysGet();
@@ -4714,6 +4834,12 @@
     if (!extra && !opts.offline && Math.random() < 0.45 && DAYQ[d.getDay()]) extra = ' ' + pick(DAYQ[d.getDay()]);
     if (!extra && !opts.offline) extra = ' ' + pickNew('a', ASK);
     return open + ' ' + tail + extra;
+  }
+  // you answered Jarvis' call: he says why he rang, then listens like a phone conversation
+  function answerCall(msg) {
+    var line = callLine(String(msg || '').slice(0, 200));
+    addMsg('j', line); setCall(true); handsFreeSuspended = false; greetListen = true; speakText(line);
+    setTimeout(function () { if (greetListen && state === 'idle') { greetListen = false; startListening(); } }, 9000);
   }
   function finishBoot() {
     if (booted) return; booted = true;
@@ -4732,6 +4858,7 @@
     if (assist === 'monitor') { setTimeout(openMonitor, 500); return; }
     if (assist === 'notes' || assist === 'notesadd') { setTimeout(function () { openNotes(assist === 'notesadd'); }, 600); return; }
     if (assist === 'assist') { setTimeout(startListening, 700); return; }
+    if (assist.indexOf('call:') === 0) { setTimeout(function () { answerCall(assist.slice(5)); }, 600); return; }
 
     var linked = providerOrder().length > 0;
     var offline = (typeof navigator !== 'undefined' && navigator.onLine === false);
@@ -4752,6 +4879,7 @@
     } catch (e) { /* ignore */ }
     if (S.speak && B) { setState('speaking'); B.speak(cleanForSpeech(g), S.lang, S.rate, S.pitch); speakWatch = setTimeout(function () { if (state === 'speaking') setState('idle'); }, 12000); }
     setTimeout(proactive, 6500);
+    setInterval(checkIn, 20000);
   }
   /* things Jarvis does on his own after start-up: the morning briefing (if switched on) and news from topics you watch */
   function proactive() {
@@ -4775,7 +4903,7 @@
       ['BOOTING CORE SYSTEMS', 'ok', 'STARTED'],
       ['LOADING NEURAL INTERFACE', 'ok', 'READY'],
       ['VOICE MODULE', 'ok', 'READY'],
-      ['PHONE CONTROL LINK', p.call && p.contacts ? 'ok' : 'wn', p.call && p.contacts ? 'ACTIVE' : 'LIMITED'],
+      PC ? ['PC CONTROL', 'ok', 'READY'] : ['PHONE CONTROL LINK', p.call && p.contacts ? 'ok' : 'wn', p.call && p.contacts ? 'ACTIVE' : 'LIMITED'],
       ['NETWORK', navigator.onLine === false ? 'wn' : 'ok', navigator.onLine === false ? 'OFFLINE' : 'ONLINE'],
       ['AI CORE', linked ? (navigator.onLine === false ? 'wn' : 'ok') : 'wn', linked ? (navigator.onLine === false ? 'WAITING FOR NET' : 'LINKED') : 'NO KEY']
     ];

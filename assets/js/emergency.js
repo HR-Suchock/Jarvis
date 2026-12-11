@@ -344,7 +344,7 @@
     var mp = h('button', 'em-btn', 'OPEN MAP'); mp.addEventListener('click', function () { var ll = els.fix.dataset.ll; if (ll) act('map', ll); else host.toast('Start LOCATION first', 2000); });
     var cp = h('button', 'em-btn', 'COPY / SEND TO PC'); cp.addEventListener('click', function () { var m = msg(); if (!m) { host.toast('Start LOCATION first', 2000); return; } host.copy(m); if (host.shareToPc) host.shareToPc(m); });
     g2.appendChild(mp); g2.appendChild(cp); s.appendChild(g2);
-    var num = h('input', 'em-inp'); num.type = 'tel'; num.placeholder = 'Phone number or contact name'; num.style.marginTop = '8px'; s.appendChild(num);
+    var num = h('input', 'em-inp'); num.type = 'text'; num.setAttribute('inputmode', 'text'); num.setAttribute('autocapitalize', 'words'); num.setAttribute('autocomplete', 'off'); num.placeholder = 'Phone number or contact name'; num.style.marginTop = '8px'; s.appendChild(num);
     var tx = h('button', 'em-btn', 'WRITE THE TEXT WITH MY LOCATION'); tx.style.marginTop = '8px';
     tx.addEventListener('click', function () { var m = msg(); if (!m) { host.toast('Start LOCATION first', 2200); return; } var r = act('sms', num.value.trim(), m); host.toast(r.msg, 3500); });
     s.appendChild(tx); s.appendChild(note('Jarvis opens the message ready. You tap send. Nothing goes out by itself.'));

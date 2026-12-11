@@ -32,7 +32,11 @@ function saveFromPhone(name, mime, data) {         // data: a Buffer, or the pat
 }
 function notifyFile(file, dir) { try { const n = new Notification({ title: 'Jarvis — file from your phone', body: file + ' was saved. Click to show it.', silent: false }); n.on('click', () => shell.openPath(dir)); n.show(); } catch (e) { /* ignore */ } }
 const extra = require('./pc-extra-actions')({ jarvisFocused: () => { try { return BrowserWindow.getAllWindows().some((w) => w.isFocused() && !w.isDestroyed()); } catch (e) { return false; } }, clipboard, shell, saveFile: saveFromPhone, getPath: (n) => { try { return app.getPath(n); } catch (e) { return ''; } } });
-const TIERS = Object.assign({}, TIER, extra.TIER);
+const TIERS = Object.assign({}, TIER, extra.TIER, { padopen: 'input' });
+const pad = require('./pad').createPad({
+  allowed: () => { const c = linkCfg(); return !!(c.enabled && c.input); },
+  onState: (on) => notify('Jarvis — game controller', on ? 'Your phone is now the controller.' : 'The controller disconnected.'),
+});
 
 const APP_URL = 'jarvis://app/';
 const RENDERER = path.join(__dirname, '..', '..', 'renderer');
@@ -292,6 +296,10 @@ async function onRemote(cmd) {
   if (tier === 'danger' && !c.danger) return { ok: false, msg: 'Power commands from the phone are switched off on the PC. Turn them on in Settings → Device Link.' };
   if (isMouse) { if (now - lastMouseNote > 60000) { lastMouseNote = now; notify('Jarvis — touchpad from your phone', 'The phone is controlling the mouse and keyboard.'); } }
   else if (tier !== 'ctl') notify('Jarvis — command from your phone', cmd.type + (cmd.arg ? ': ' + cmd.arg.slice(0, 80) : ''));
+  if (cmd.type === 'padopen') {
+    const offer = await pad.start();
+    return offer ? { ok: true, msg: offer } : { ok: false, msg: 'The PC is not on a home network (Wi-Fi or cable to your router).' };
+  }
   const q = route(cmd.type, cmd.arg, cmd.arg2);
   let r = WORKER_REMOTE[q.type] ? await runExtraAsync(q.type, q.arg, q.arg2)
     : extra.handles(q.type) ? await extra.run(q.type, q.arg, q.arg2) : actions.run(q.type, q.arg, q.arg2);
@@ -630,6 +638,7 @@ function shutDown() {                                               // everythin
   quitting = true;
   try { globalShortcut.unregisterAll(); } catch (e) { /* ignore */ }
   try { if (store) store.flushSync(); } catch (e) { /* ignore */ }
+  try { pad.stop(); } catch (e) { /* ignore */ }
   try { if (relay) relay.stop(); } catch (e) { /* ignore */ }
   try { if (actions) actions.dispose(); } catch (e) { /* ignore */ }
   try { if (ball) ball.destroy(); } catch (e) { /* ignore */ }
