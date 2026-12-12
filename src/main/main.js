@@ -38,6 +38,17 @@ const pad = require('./pad').createPad({
   onState: (on) => notify('Jarvis — game controller', on ? 'Your phone is now the controller.' : 'The controller disconnected.'),
 });
 
+// Direct controller: works with no internet (phone hotspot or PC hotspot). Off by default; the owner switches it on and reads the code from Settings.
+const DIRECT_PORT = 47821;
+const directCfg = () => { try { return Object.assign({ on: false, pin: '' }, JSON.parse(store.get('sys.paddirect') || '{}')); } catch (e) { return { on: false, pin: '' }; } };
+const newPin = () => String(require('crypto').randomInt(10000000, 100000000));
+function directApply() {
+  const d = directCfg();
+  if (d.on) { if (!/^\d{8}$/.test(d.pin)) { d.pin = newPin(); store.set('sys.paddirect', JSON.stringify(d)); } pad.start({ port: DIRECT_PORT, pin: d.pin }); }
+  else pad.stop();
+}
+const directInfo = () => { const d = directCfg(); return JSON.stringify({ on: d.on, pin: d.on ? d.pin : '', port: DIRECT_PORT, ips: require('./lan').lanIps() }); };
+
 const APP_URL = 'jarvis://app/';
 const RENDERER = path.join(__dirname, '..', '..', 'renderer');
 const BALL_DIR = path.join(__dirname, 'ball');
@@ -297,6 +308,7 @@ async function onRemote(cmd) {
   if (isMouse) { if (now - lastMouseNote > 60000) { lastMouseNote = now; notify('Jarvis — touchpad from your phone', 'The phone is controlling the mouse and keyboard.'); } }
   else if (tier !== 'ctl') notify('Jarvis — command from your phone', cmd.type + (cmd.arg ? ': ' + cmd.arg.slice(0, 80) : ''));
   if (cmd.type === 'padopen') {
+    if (directCfg().on) return { ok: false, msg: 'Direct controller is on. Switch it off in Settings, Device Link, or use Direct on the phone.' };
     const offer = await pad.start();
     return offer ? { ok: true, msg: offer } : { ok: false, msg: 'The PC is not on a home network (Wi-Fi or cable to your router).' };
   }
@@ -465,6 +477,12 @@ function wireIpc() {
     if (typeof p !== 'string' || !foundPaths.has(p)) return res(false);
     shell.openPath(p).then((err) => res(!err), () => res(false));
   }));
+  handle('pad:direct', (e, op) => {
+    const d = directCfg();
+    if (op === 'on') d.on = true; else if (op === 'off') d.on = false; else if (op === 'new') { d.pin = newPin(); }
+    if (op === 'on' || op === 'off' || op === 'new') { store.set('sys.paddirect', JSON.stringify(d)); directApply(); }
+    return directInfo();
+  });
   handle('pc:procs', () => new Promise((res) => {
     if (process.platform !== 'win32') return res([]);
     require('child_process').execFile('tasklist', ['/FO', 'CSV', '/NH'], { windowsHide: true, timeout: 8000, maxBuffer: 4 * 1024 * 1024 }, (err, out) => res(err ? [] : require('./ball').parseTasklist(out).slice(0, 5)));
@@ -629,6 +647,7 @@ app.whenReady().then(() => {
   try { globalShortcut.register('Control+Alt+J', () => { if (ball) ball.toggleVisible(); }); } catch (e) { /* shortcut taken */ }
   try { globalShortcut.register('Control+Alt+Space', () => { emit('ballListen', {}); }); } catch (e) { /* shortcut taken */ }
   applyLink();
+  try { if (directCfg().on) directApply(); } catch (e) { /* optional */ }
   try { getXWorker(); } catch (e) { /* scheduler is optional */ }
   setTimeout(() => { try { getXWorker().postMessage({ warm: true }); } catch (e) { /* optional */ } }, 4000);
 });

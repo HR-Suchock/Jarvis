@@ -47,6 +47,9 @@ final class LinkClient {
     private volatile int run = 0;
     private volatile HttpURLConnection current;
     private volatile boolean connected = false;
+    private volatile String lastErr = "";
+    private volatile int lastHttp = 0;
+    private volatile long lastErrAt = 0, connectedAt = 0, lastInAt = 0;
     private String base;
     private LinkCore.Keys keys;
 
@@ -90,6 +93,10 @@ final class LinkClient {
     private void setConnected(boolean v) {
         if (connected != v) {
             connected = v;
+            if (v) {
+                connectedAt = System.currentTimeMillis();
+                lastErr = "";
+            }
             try {
                 handler.onStatus(v);
             } catch (Exception ignored) {
@@ -127,7 +134,8 @@ final class LinkClient {
                 } catch (Exception ignored) {
                 }
             } catch (Exception e) {
-                // fall through to retry
+                lastErr = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                lastErrAt = System.currentTimeMillis();
             }
             if (my != run) return;
             setConnected(false);
@@ -171,6 +179,7 @@ final class LinkClient {
                 request("DELETE", me + "/" + enc(key), null);        // consumed (or garbage) either way
                 Map<String, Object> m = LinkCore.open(keys.key, env, me, System.currentTimeMillis());
                 if (m == null || my != run) return;
+                lastInAt = System.currentTimeMillis();
                 handle(m);
             }
         });
@@ -229,6 +238,7 @@ final class LinkClient {
                 os.close();
             }
             int code = c.getResponseCode();
+            lastHttp = code;
             InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
             if (in != null) {
                 while (in.read() >= 0) { /* drain */ }
@@ -237,6 +247,9 @@ final class LinkClient {
             c.disconnect();
             return code >= 400 ? null : "ok";
         } catch (Exception e) {
+            lastHttp = -1;
+            lastErr = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            lastErrAt = System.currentTimeMillis();
             return null;
         }
     }
@@ -305,8 +318,42 @@ final class LinkClient {
         msg.putAll(body);
         if (request("POST", to, LinkJson.write(LinkCore.seal(keys.key, msg, to))) == null) {
             waiters.remove(id);
-            throw new Exception("Database write failed.");
+            throw new Exception("Database write failed (" + lastHttp + ").");
         }
         return id;
     }
+
+    /** Fire-and-forget command (no answer awaited) — used for rapid mouse moves. Returns false if the write failed. */
+    boolean fire(String type, String arg, String arg2) {
+        if (keys == null) return false;
+        try {
+            Map<String, Object> b = new LinkedHashMap<String, Object>();
+            b.put("k", "cmd");
+            b.put("type", type);
+            b.put("arg", arg == null ? "" : arg);
+            b.put("arg2", arg2 == null ? "" : arg2);
+            b.put("nr", Boolean.TRUE);
+            post(peer, b);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Health snapshot for the self-test / diagnostics (no secrets). */
+    String diag() {
+        long now = System.currentTimeMillis();
+        StringBuilder sb = new StringBuilder("{");
+        sb.append("\"connected\":").append(connected);
+        sb.append(",\"connectedAgoS\":").append(connectedAt == 0 ? -1 : (now - connectedAt) / 1000);
+        sb.append(",\"lastInAgoS\":").append(lastInAt == 0 ? -1 : (now - lastInAt) / 1000);
+        sb.append(",\"lastErr\":").append(LinkJson.write(lastErr));
+        sb.append(",\"lastErrAgoS\":").append(lastErrAt == 0 ? -1 : (now - lastErrAt) / 1000);
+        sb.append(",\"lastHttp\":").append(lastHttp);
+        sb.append(",\"skewS\":").append(LinkCore.lastSkewAt == 0 ? 0 : LinkCore.lastSkew / 1000);
+        sb.append(",\"skewAgoS\":").append(LinkCore.lastSkewAt == 0 ? -1 : (now - LinkCore.lastSkewAt) / 1000);
+        sb.append("}");
+        return sb.toString();
+    }
 }
+// CRB-MARK 413fde33ffd5

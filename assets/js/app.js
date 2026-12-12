@@ -615,35 +615,89 @@
   /* Game Space (phone): launch a game with boosts and a floating panel over it */
   var gsP = null;
   function gameSpace() {
-    if (PC || !B.gameList) { toast('Game Space needs the latest phone app', 3000); return; }
+    if (PC || !B.gameList || !B.gameMode) { toast('Game Space needs the latest phone app', 3000); return; }
     if (!gsP) gsP = makePanel('gamespace', 'GAME SPACE');
-    var b = gsP.body, opts = { dnd: true, free: true, panel: true };
-    try { var o = JSON.parse(store.get('gsopts') || '{}'); ['dnd', 'free', 'panel'].forEach(function (k) { if (typeof o[k] === 'boolean') opts[k] = o[k]; }); } catch (e) { /* defaults */ }
-    var st = {}; try { st = JSON.parse(B.gameState()); } catch (e) { st = {}; }
-    b.innerHTML = '';
-    var intro = el('p', 'ag-note', 'Pick a game and start it from here. Jarvis can silence alerts, clear background apps and float a small orb over the game. Tap the orb for memory, battery and temperature, network delay, volume and one-tap cleaning.'); b.appendChild(intro);
-    var tg = function (k, name, sub) {
-      var r = el('div', 'gs-opt'), l = el('div', ''), t = el('button', 'gs-opt-b' + (opts[k] ? ' on' : ''), opts[k] ? 'ON' : 'OFF');
-      l.innerHTML = '<b>' + esc(name) + '</b><small>' + esc(sub) + '</small>'; r.appendChild(l); r.appendChild(t);
-      t.addEventListener('click', function () { opts[k] = !opts[k]; t.className = 'gs-opt-b' + (opts[k] ? ' on' : ''); t.textContent = opts[k] ? 'ON' : 'OFF'; store.set('gsopts', JSON.stringify(opts)); haptic(); });
-      b.appendChild(r);
-    };
-    tg('dnd', 'Silence alerts', st.dnd === false ? 'Do Not Disturb, 3 hours. Needs Do Not Disturb access for Jarvis (asked on first start)' : 'Do Not Disturb for 3 hours, so nothing pops over the game');
-    tg('free', 'Clear background apps', 'Asks Android to end other apps running in the background');
-    tg('panel', 'Floating game panel', st.overlay === false ? 'Needs permission to display over other apps (asked on first start)' : 'A small orb over the game with live readouts and quick tools');
-    var ctl = el('div', 'gs-row2');
-    var stop = el('button', 'btn', 'END GAME MODE'); stop.addEventListener('click', function () { B.gameStop(); toast('Game mode ended', 2000); haptic(); }); ctl.appendChild(stop);
-    var pn = el('button', 'btn', st.on ? 'HIDE PANEL' : 'SHOW PANEL'); pn.addEventListener('click', function () { var s2 = {}; try { s2 = JSON.parse(B.gameState()); } catch (e) { s2 = {}; } B.gamePanel(!s2.on); pn.textContent = s2.on ? 'SHOW PANEL' : 'HIDE PANEL'; haptic(); }); ctl.appendChild(pn);
-    b.appendChild(ctl);
-    var h = el('p', 'ag-note', 'YOUR GAMES'); b.appendChild(h);
-    var games = []; try { games = JSON.parse(B.gameList()); } catch (e) { games = []; }
-    if (!games.length) b.appendChild(el('p', 'ag-note', 'No games found. Games installed from Google Play are listed here; if yours is missing, open it from the home screen and use the floating panel button above.'));
-    games.forEach(function (g) {
-      var r = el('button', 'gs-game'); r.innerHTML = '<span>' + esc(g.n) + '</span><em>START</em>';
-      r.addEventListener('click', function () { haptic(); var m = B.gameLaunch(g.p, JSON.stringify(opts)); toast(m, 3500); });
-      b.appendChild(r);
-    });
-    gsP.open();
+    var b = gsP.body, st = {}, timer = 0, built = false, refs = {};
+    var read = function () { try { st = JSON.parse(B.gameState()) || {}; } catch (e) { st = {}; } };
+    var mmss = function (ms) { var s = Math.max(0, Math.floor(ms / 1000)), m = Math.floor(s / 60); s = s % 60; return (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s; };
+    function build() {
+      b.innerHTML = ''; built = true; refs = {};
+      var hero = el('div', 'gs-hero');
+      hero.innerHTML = '<div class="gs-orb"><i></i><i></i><i></i><b></b></div><div class="gs-hero-t"><small>GAME MODE</small><strong id="gsStat"></strong><span id="gsSub"></span></div>';
+      var sw = el('button', 'gs-master', ''); hero.appendChild(sw); b.appendChild(hero);
+      refs.hero = hero; refs.sw = sw; refs.stat = hero.querySelector('#gsStat'); refs.sub = hero.querySelector('#gsSub');
+      sw.addEventListener('click', function () {
+        haptic(); read(); var want = !st.master, r = B.gameMode(want);
+        if (want && !r) { toast('Allow Jarvis to display over other apps, then switch Game mode on again', 4200); return; }
+        toast(want ? 'Game mode on. The orb will appear when you open a game.' : 'Game mode off', 2600); refresh();
+      });
+      var how = el('p', 'ag-note', 'When Game mode is on, Jarvis watches for a game opening. The moment one opens, a small orb floats over it with your tools. Tap the orb for the panel, drag it anywhere. It never shows outside a game.'); b.appendChild(how);
+      b.appendChild(el('h4', 'gs-h', 'ALLOW'));
+      var perms = el('div', 'gs-perms'); b.appendChild(perms); refs.perms = perms;
+      b.appendChild(el('h4', 'gs-h', 'WHEN A GAME OPENS'));
+      [['dnd', 'Silence alerts', 'Do Not Disturb while you play, restored when you leave'], ['free', 'Clear background apps', 'Asks Android to end other apps to free memory'], ['awake', 'Keep screen on', 'The screen will not dim during the game']].forEach(function (o) {
+        var r = el('div', 'gs-opt'), l = el('div', ''), t = el('button', 'gs-opt-b', '');
+        l.innerHTML = '<b>' + esc(o[1]) + '</b><small>' + esc(o[2]) + '</small>'; r.appendChild(l); r.appendChild(t); b.appendChild(r);
+        t.addEventListener('click', function () { read(); var v = !st[o[0]]; B.gameOpt(o[0], v); haptic(); refresh(); });
+        refs[o[0]] = t;
+      });
+      b.appendChild(el('h4', 'gs-h', 'IN THE PANEL'));
+      b.appendChild(el('p', 'ag-note', 'Memory, temperature, battery and ping live. Tools: Clean, Silent, Awake, Mute, Volume, Screenshot, Hide until next game, Game mode off.'));
+      b.appendChild(el('h4', 'gs-h', 'WHAT IT DID'));
+      var lg = el('div', 'gs-log'); b.appendChild(lg); refs.log = lg;
+      b.appendChild(el('h4', 'gs-h', 'YOUR GAMES'));
+      var games = []; try { games = JSON.parse(B.gameList()); } catch (e) { games = []; }
+      if (!games.length) b.appendChild(el('p', 'ag-note', 'No games found. If yours is missing, just open it from the home screen: Game mode works with any game.'));
+      var grid = el('div', 'gs-grid'); b.appendChild(grid);
+      games.forEach(function (g) {
+        var c = el('button', 'gs-card'); c.innerHTML = '<span class="gs-av">' + esc((g.n || '?').charAt(0).toUpperCase()) + '</span><b>' + esc(g.n) + '</b><em>START</em>';
+        c.addEventListener('click', function () { haptic(); startGame(g); });
+        grid.appendChild(c);
+      });
+    }
+    function startGame(g) {
+      read();
+      if (!st.master) { var r = B.gameMode(true); if (!r) { toast('Allow Jarvis to display over other apps, then try again', 4200); return; } }
+      var sp = el('div', 'gs-splash');
+      sp.innerHTML = '<div class="gs-sp-orb"><i></i><i></i><i></i><b></b></div><h3>ENGAGING GAME MODE</h3><p>' + esc(g.n) + '</p><ul></ul>';
+      var ul = sp.querySelector('ul'), steps = ['Reserving memory', 'Silencing alerts', 'Keeping screen awake', 'Launching'];
+      read(); var on = [st.free !== false, st.dnd !== false, st.awake !== false, true];
+      document.body.appendChild(sp); requestAnimationFrame(function () { sp.classList.add('on'); });
+      steps.forEach(function (s, i) { if (!on[i]) return; setTimeout(function () { var li = el('li', '', esc(s)); ul.appendChild(li); requestAnimationFrame(function () { li.classList.add('on'); }); haptic(); }, 300 + i * 340); });
+      setTimeout(function () { var m = B.gameLaunch(g.p); if (m && m !== 'Game started.') toast(m, 3000); }, 1750);
+      setTimeout(function () { sp.classList.remove('on'); setTimeout(function () { if (sp.parentNode) sp.parentNode.removeChild(sp); }, 400); }, 2150);
+    }
+    function refresh() {
+      if (!gsP.isOpen) { clearInterval(timer); timer = 0; return; }
+      read();
+      var ig = st.inGame, ready = st.overlay && (st.usage || st.access);
+      refs.hero.className = 'gs-hero' + (st.master ? ' on' : '') + (ig ? ' game' : '');
+      refs.sw.className = 'gs-master' + (st.master ? ' on' : ''); refs.sw.textContent = st.master ? 'ON' : 'OFF';
+      refs.stat.textContent = ig ? 'In game: ' + ig : (st.master ? 'Waiting for a game' : 'Off');
+      refs.sub.textContent = ig ? 'Session ' + mmss(Date.now() - (st.since || Date.now())) : (st.master ? (ready ? 'Open any game and the orb appears' : 'Finish the permissions below so Jarvis can see a game open') : 'Switch on to show the orb whenever a game opens');
+      [['dnd'], ['free'], ['awake']].forEach(function (k) { var t = refs[k[0]]; t.className = 'gs-opt-b' + (st[k[0]] ? ' on' : ''); t.textContent = st[k[0]] ? 'ON' : 'OFF'; });
+      var rows = [
+        ['Display over other apps', 'Shows the orb on top of the game', st.overlay, 'gameAskOverlay'],
+        ['Detect games opening', st.usage ? 'Usage access is on' : (st.access ? 'Jarvis accessibility is on' : 'Allow Usage access so Jarvis sees which app is open'), st.usage || st.access, 'gameAskUsage'],
+        ['Do Not Disturb access', 'Needed only to silence alerts', st.dndAccess, 'gameAskDnd']];
+      var sig = JSON.stringify(rows.map(function (r) { return !!r[2]; })); 
+      if (refs.sig !== sig) {
+        refs.sig = sig; refs.perms.innerHTML = '';
+        rows.forEach(function (r) {
+          var d = el('div', 'gs-perm' + (r[2] ? ' ok' : '')), l = el('div', '');
+          l.innerHTML = '<b>' + esc(r[0]) + '</b><small>' + esc(r[1]) + '</small>'; d.appendChild(l);
+          if (r[2]) d.appendChild(el('em', '', 'ALLOWED')); else { var a = el('button', 'gs-allow', 'ALLOW'); a.addEventListener('click', function () { haptic(); B[r[3]](); }); d.appendChild(a); }
+          refs.perms.appendChild(d);
+        });
+      }
+      var lg = (st.log || []).slice().reverse(); refs.log.textContent = '';
+      if (!lg.length) refs.log.appendChild(el('p', 'ag-note', 'Nothing yet. After you play, what Jarvis did shows here.'));
+      lg.forEach(function (x) { refs.log.appendChild(el('div', 'gs-ln', esc(x))); });
+    }
+    var oldClose = gsP.close;
+    if (!gsP.__w) { gsP.__w = 1; var oc = gsP.close; gsP.close = function () { clearInterval(timer); timer = 0; oc(); }; }
+    build(); gsP.open(); refresh();
+    clearInterval(timer); timer = setInterval(refresh, 1500);
   }
 
   function consoleOpen() {
@@ -4029,7 +4083,7 @@
     ['BACKUP & RESTORE', 'Save or restore your keys, notes and PC link'],
     ['DATA', 'Clear chat or wipe everything']
   ];
-  var wideMq = window.matchMedia ? window.matchMedia('(min-width: 900px)') : null;
+  var wideMq = window.matchMedia ? window.matchMedia('(min-width: 640px)') : null;
   function twoPane() { return PC && !!(wideMq && wideMq.matches); }
   function settingsBack() { if (settingsPage && showSettingsPage && !twoPane()) showSettingsPage(''); else closeSettings(); }
   if (PC && wideMq && wideMq.addListener) wideMq.addListener(function () { if (showSettingsPage) showSettingsPage(settingsPage); });
@@ -4261,6 +4315,24 @@
       ? 'Link this PC with your phone. Then say \u201con my phone, open YouTube\u201d here, or \u201con my PC, lock\u201d on the phone. Everything is end-to-end encrypted; the database only ever sees scrambled data.'
       : 'Link this phone with your PC. Then say \u201con my PC, open Chrome\u201d here, or \u201con my phone, call Mom\u201d on the PC. Everything is end-to-end encrypted; the database only ever sees scrambled data.');
     var box = el('div'); sl.appendChild(box);
+    if (PC && window.jarvisPC && window.jarvisPC.padDirect) {
+      var dc = el('div', 'sec-sub'); dc.style.cssText = 'margin-top:18px;padding-top:12px;border-top:1px solid var(--line)';
+      sl.appendChild(dc);
+      var dcDraw = function (raw) {
+        var d = {}; try { d = JSON.parse(raw); } catch (e) { d = {}; } dc.innerHTML = '';
+        var h = el('h4', '', 'DIRECT GAME CONTROLLER (NO INTERNET)'); h.style.cssText = 'margin:0 0 6px;font-size:12px;letter-spacing:.18em;color:var(--cy2)'; dc.appendChild(h);
+        dc.appendChild(el('p', 'hint', 'Use the phone as a controller over a hotspot with no internet, like a LAN game. Join the same network (phone hotspot or this PC\u2019s hotspot), switch this on, then on the phone open Game Controller, Direct, and type the address and code shown here. Jarvis must be running on this PC. Off by default.'));
+        var r = el('div', 'row'), t = el('button', 'btn' + (d.on ? ' pri' : ''), d.on ? 'ON  ·  TURN OFF' : 'TURN ON');
+        t.addEventListener('click', function () { dcDraw(window.jarvisPC.padDirect(d.on ? 'off' : 'on')); }); r.appendChild(t); dc.appendChild(r);
+        if (d.on) {
+          var big = el('div', ''); big.style.cssText = 'margin:10px 0;padding:10px 14px;border:1px solid var(--line2);font-size:15px;line-height:1.7';
+          big.innerHTML = 'ADDRESS &nbsp;<b>' + esc((d.ips && d.ips.length ? d.ips.join('  or  ') : 'not on a network')) + '</b><br>CODE &nbsp;<b>' + esc(d.pin) + '</b>';
+          dc.appendChild(big);
+          var n = el('button', 'btn', 'NEW CODE'); n.addEventListener('click', function () { dcDraw(window.jarvisPC.padDirect('new')); }); dc.appendChild(n);
+        }
+      };
+      Promise.resolve(window.jarvisPC.padDirect('get')).then(dcDraw);
+    }
     function note(txt) { return el('div', 'dl-note', txt); }
     function inp(ph, multi) { var i = multi ? el('textarea', 'srch') : el('input', 'srch'); i.placeholder = ph; i.autocomplete = 'off'; i.spellcheck = false; if (multi) { i.rows = 3; i.style.resize = 'vertical'; } return i; }
     function btn(txt, cls, fn) { var b = el('button', 'btn' + (cls ? ' ' + cls : ''), txt); b.addEventListener('click', fn); return b; }

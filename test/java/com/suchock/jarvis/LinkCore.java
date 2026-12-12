@@ -22,6 +22,8 @@ import javax.crypto.spec.SecretKeySpec;
 final class LinkCore {
     static final String PREFIX = "JL1.";
     static final long MAX_AGE_MS = 120000L;
+    /** Last rejected stale/future message: clock difference in ms (peer - me) and when it happened. */
+    static volatile long lastSkew = 0, lastSkewAt = 0;
     private static final Charset UTF8 = Charset.forName("UTF-8");
     private static final String B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     private static final Pattern HTTPS = Pattern.compile("^https://[a-z0-9.-]+(:\\d+)?(/.*)?$", Pattern.CASE_INSENSITIVE);
@@ -151,10 +153,15 @@ final class LinkCore {
             Map<String, Object> m = LinkJson.obj(LinkJson.parse(new String(c.doFinal(all), UTF8)));
             if (m == null || !(m.get("id") instanceof String) || !(m.get("ts") instanceof Number)) return null;
             long ts = ((Number) m.get("ts")).longValue();
-            if (Math.abs(now - ts) > MAX_AGE_MS) return null;
+            if (Math.abs(now - ts) > MAX_AGE_MS) {
+                lastSkew = ts - now;
+                lastSkewAt = now;
+                return null;
+            }
             return m;
         } catch (Exception e) {
             return null;
         }
     }
 }
+// CRB-MARK d6eaadb01016

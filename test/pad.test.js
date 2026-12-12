@@ -69,3 +69,23 @@ test('wheel, middle button and extra keys are allowed; Windows key and big wheel
   assert.deepStrictEqual(inj.log, ['m 2048 0 0 240', 'm 32 0 0', 'm 64 0 0', 'k 34 1']);
   pad.stop();
 });
+
+test('direct controller (no internet): fixed code, stays open after a phone leaves, wrong codes lock out', async () => {
+  const inj = fake();
+  const pad = createPad({ injector: inj, ips: () => [], allowed: () => false });
+  const offer = await pad.start({ port: 0, pin: '12345678' });
+  assert.match(offer, /^PAD\s*\d* ?\d+ 12345678$/);
+  const port = +offer.split(' ')[offer.split(' ').length - 2];
+  const o = 'PAD 127.0.0.1 ' + port + ' 12345678';
+  const p = await dial(o);
+  assert.match(p.got(), /OK/);
+  p.c.write('d w\n'); await wait(100);
+  assert.deepStrictEqual(inj.log, ['k 17 1']);           // works although the device link is off: the owner switched direct on
+  p.c.destroy(); await wait(120);
+  assert.ok(pad.isOpen(), 'still listening for the next time');
+  const bad = [];
+  for (let i = 0; i < 5; i++) bad.push(await dial(o, 'f'.repeat(64)));
+  const late = await dial(o);                              // right code, but five wrong ones just happened
+  assert.ok(!/OK/.test(late.got()));
+  pad.stop();
+});

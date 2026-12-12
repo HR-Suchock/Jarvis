@@ -33,7 +33,8 @@ public class LinkTest {
                 public void onStatus(boolean connected) { }
             });
             c.start(a[1], a[2]);
-            Thread.sleep(800);
+            long t0 = System.currentTimeMillis();                // a slow machine may need a while: wait for the link, do not guess
+            while (!c.isConnected() && System.currentTimeMillis() - t0 < 25000) Thread.sleep(100);
             System.out.println("JAVA_CONNECTED " + c.isConnected());
             LinkClient.Result r = c.send("open", "notepad", "", 8000);
             System.out.println("JAVA_SEND " + r.ok + " " + r.msg);

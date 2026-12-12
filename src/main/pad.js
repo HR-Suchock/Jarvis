@@ -45,7 +45,7 @@ function createPad(opts) {
   const inject = opts.injector || windowsInjector();
   const allowed = opts.allowed || (() => true);
   const ips = opts.ips || lanIps;
-  let srv = null, sock = null, expiry = null;
+  let srv = null, sock = null, expiry = null, fixed = false, fails = [];
   const heldKeys = new Set(), heldButtons = new Set();
 
   function releaseAll() {
@@ -56,7 +56,7 @@ function createPad(opts) {
   function handle(line, reply) {
     const p = line.split(' ');
     if (p[0] === 'p') { if (/^\d{1,16}$/.test(p[1] || '')) reply('p ' + p[1]); return; }
-    if (!allowed()) { stop(); return; }                 // the PC owner switched keyboard control off while playing
+    if (!fixed && !allowed()) { stop(); return; }                 // the PC owner switched keyboard control off while playing
     if ((p[0] === 'd' || p[0] === 'u') && Object.prototype.hasOwnProperty.call(KEYS, p[1])) {
       const down = p[0] === 'd';
       if (down) heldKeys.add(p[1]); else heldKeys.delete(p[1]);
@@ -80,25 +80,29 @@ function createPad(opts) {
     if (srv) { try { srv.close(); } catch (e) { /* ignore */ } srv = null; }
     if (inject.stop) inject.stop();
   }
-  function start() {
+  // fixedOpt = { port, pin }: stays open (no internet, no device link) until stop(); the owner switched "direct controller" on and shows the code
+  function start(fixedOpt) {
     stop();
+    fixed = !!fixedOpt; fails = [];
     const list = ips();
-    if (!list.length) return Promise.resolve(null);
-    const token = crypto.randomBytes(16).toString('hex');
+    if (!list.length && !fixed) return Promise.resolve(null);
+    const token = fixed ? String(fixedOpt.pin) : crypto.randomBytes(16).toString('hex');
     return new Promise((resolve) => {
       srv = net.createServer((c) => {
         let buf = '', authed = false;
+        const now = Date.now(); fails = fails.filter((t) => now - t < 60000);
+        if (fixed && fails.length >= 5) { c.destroy(); return; }          // five wrong codes in a minute: wait
         c.setNoDelay(true);
         c.setTimeout(10000, () => c.destroy());        // the phone pings every second
         c.on('error', () => { /* close follows */ });
-        c.on('close', () => { if (sock === c) { sock = null; stop(); if (opts.onState) opts.onState(false); } });
+        c.on('close', () => { if (sock === c) { sock = null; if (fixed) releaseAll(); else stop(); if (opts.onState) opts.onState(false); } });
         c.on('data', (d) => {
           buf += d.toString('utf8');
           let i;
           while ((i = buf.indexOf('\n')) >= 0 && !c.destroyed) {
             const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
             if (!authed) {
-              if (sock || line !== 'JPAD1 ' + proofOf(token)) { c.destroy(); return; }
+              if (sock || line !== 'JPAD1 ' + proofOf(token)) { if (fixed && !sock) fails.push(Date.now()); c.destroy(); return; }
               authed = true; sock = c; clearTimeout(expiry); c.write('OK\n');
               if (inject.warm) inject.warm();
               if (opts.onState) opts.onState(true);
@@ -108,13 +112,13 @@ function createPad(opts) {
         });
       });
       srv.on('error', () => { srv = null; resolve(null); });
-      srv.listen(0, '0.0.0.0', () => {
-        expiry = setTimeout(stop, 60000); if (expiry.unref) expiry.unref();
+      srv.listen(fixed ? fixedOpt.port : 0, '0.0.0.0', () => {
+        if (!fixed) { expiry = setTimeout(stop, 60000); if (expiry.unref) expiry.unref(); }
         resolve('PAD ' + list.join(',') + ' ' + srv.address().port + ' ' + token);
       });
     });
   }
-  return { start, stop };
+  return { start, stop, isOpen: () => !!srv };
 }
 
 module.exports = { createPad, proofOf, KEYS };

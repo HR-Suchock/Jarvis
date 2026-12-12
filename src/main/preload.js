@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('jarvisPC', {
   actionAsync: (t, a, b) => ipcRenderer.invoke('action:async', t, a, b),
   sysInfo: () => sync('sysinfo'),
   procs: () => ipcRenderer.invoke('pc:procs'),
+  padDirect: (op) => ipcRenderer.invoke('pad:direct', op),
   runCmd: (k) => ipcRenderer.invoke('pc:run', k),
   clip: (op, i) => ipcRenderer.invoke('pc:clip', op, i),
   bigFiles: () => ipcRenderer.invoke('pc:big'),

@@ -160,7 +160,8 @@
     button('SELECT', T.SELECT, { left: 'calc(50% - ' + v(19) + ')', top: v(3), width: v(17), height: v(10) }, 'pill', true);
     button('START', T.START, { left: 'calc(50% + ' + v(2) + ')', top: v(3), width: v(17), height: v(10) }, 'pill', true);
     hudEl = el('div', 'gp-hud', mode === 'wifi' ? 'Wi-Fi' : 'Bluetooth'); playEl.appendChild(hudEl);
-    var tab = el('div', 'gp-tab', '☰ PANEL'); tab.addEventListener('click', side); playEl.appendChild(tab);
+    var tab = el('div', 'gp-tab', '☰  PANEL'); tab.setAttribute('data-panel', '1'); tab.addEventListener('click', side); playEl.appendChild(tab);
+    hudEl.setAttribute('data-panel', '1');
   }
   function moveStick(t, x, y) {
     var r = t.el.getBoundingClientRect(), rad = r.width / 2;
@@ -173,7 +174,8 @@
   function onStart(e) {
     e.preventDefault();
     Array.prototype.forEach.call(e.changedTouches, function (c) {
-      var n = c.target.closest ? c.target.closest('[data-k],[data-s]') : null;
+      var n = c.target.closest ? c.target.closest('[data-k],[data-s],[data-panel]') : null;
+      if (n && n.hasAttribute('data-panel')) { touches[c.identifier] = { panel: true, el: n }; n.classList.add('down'); buzz('press'); return; }
       if (!n) { if (cfg.touchLook && mode === 'wifi') touches[c.identifier] = { look: true, x: c.clientX, y: c.clientY }; return; }
       if (n.hasAttribute('data-s')) { var t = { el: n, stick: n.getAttribute('data-s') }; touches[c.identifier] = t; moveStick(t, c.clientX, c.clientY); }
       else { var k = n.getAttribute('data-k'); touches[c.identifier] = { el: n, key: k }; held[k] = true; n.classList.add('down'); buzz(k === 'LT' || k === 'RT' ? 'trigger' : 'press'); }
@@ -193,6 +195,7 @@
     e.preventDefault();
     Array.prototype.forEach.call(e.changedTouches, function (c) {
       var t = touches[c.identifier]; if (!t) return; delete touches[c.identifier];
+      if (t.panel) { t.el.classList.remove('down'); side(); return; }
       if (t.stick) { sticks[t.stick] = { x: 0, y: 0 }; t.el.firstChild.style.transform = ''; edgeArm[t.stick] = true; }
       else if (t.key) { held[t.key] = false; t.el.classList.remove('down'); buzz('release'); }
     });
@@ -334,13 +337,34 @@
   function home() {
     if (mode) disconnect();
     page(); say('Choose how to connect');
-    choice('Wi-Fi · Action and shooters', 'W A S D, mouse look, aim and fire, same router as the PC', function () { wifi('action'); });
-    choice('Wi-Fi · Arcade and platformers', 'Arrow keys, same router as the PC', function () { wifi('arcade'); });
-    choice('Wi-Fi · Racing', 'Gas, brake and steering, same router as the PC', function () { wifi('racing'); });
+    choice('Wi-Fi', 'Keyboard and mouse on the PC. Choose a game style next. Needs Jarvis running on the PC', wifiModes);
     choice('Bluetooth · Real gamepad', 'Windows sees a controller. Android 9 or newer. No PC program needed', bluetooth);
     var r = el('div', 'gp-row'); pickEl.appendChild(r);
     var s = el('button', '', 'SETTINGS'); s.addEventListener('click', settings); var h = el('button', '', 'HOW TO PLAY'); h.addEventListener('click', tutorial); r.appendChild(s); r.appendChild(h);
     text('Wi-Fi on 5 GHz has the least delay. Turn off VPN and battery saver while playing.');
+  }
+  function wifiModes() {
+    page(); say('Wi-Fi · choose a mode');
+    text('Pick the style that fits the game. You can change it any time from the panel.');
+    var sub = { action: 'W A S D, mouse look, aim and fire', arcade: 'Arrow keys, for platformers and arcade games', racing: 'Gas, brake and steering' }, btns = {};
+    ['action', 'arcade', 'racing'].forEach(function (p) {
+      btns[p] = choice(PNAME[p], sub[p], function () { preset = cfg.preset = p; saveCfg(); Object.keys(btns).forEach(function (k) { btns[k].classList.toggle('on', k === p); }); });
+      btns[p].classList.toggle('on', p === preset);
+    });
+    var go = choice('CONNECT', 'Through your Jarvis device link. Jarvis must be running on the PC', function () { wifi(preset); }); go.classList.add('go');
+    var dh = el('p', '', 'No internet, on a hotspot? On the PC open Jarvis, Settings, Device Link, Direct game controller, and type what it shows:'); pickEl.appendChild(dh);
+    var d = {}; try { d = JSON.parse(api.store.get('gpdirect') || '{}'); } catch (e) { d = {}; }
+    var ad = el('input', 'gp-in'); ad.placeholder = 'PC address, like 192.168.43.2'; ad.value = d.a || ''; ad.inputMode = 'decimal'; ad.maxLength = 15; ad.autocomplete = 'off';
+    var cd = el('input', 'gp-in'); cd.placeholder = 'Code (8 digits)'; cd.value = d.c || ''; cd.inputMode = 'numeric'; cd.maxLength = 8; cd.autocomplete = 'off';
+    pickEl.appendChild(ad); pickEl.appendChild(cd);
+    choice('CONNECT DIRECT', 'Over the hotspot, no internet needed', function () {
+      var a = ad.value.trim(), c = cd.value.trim();
+      if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(a) || !/^\d{8}$/.test(c)) { say('Check the address and the 8-digit code', 'bad'); buzz('bad'); return; }
+      api.store.set('gpdirect', JSON.stringify({ a: a, c: c })); cfg.preset = preset; saveCfg();
+      mode = 'wifi'; say('Connecting directly…'); api.B.padWifi('PAD ' + a + ' 47821 ' + c);
+    });
+    var r = el('div', 'gp-row'); pickEl.appendChild(r);
+    var bk = el('button', '', 'BACK'); bk.addEventListener('click', home); r.appendChild(bk);
   }
   function wifi(p) {
     preset = cfg.preset = p; saveCfg();

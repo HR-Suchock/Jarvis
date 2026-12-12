@@ -69,7 +69,9 @@ test('live: java "phone" client <-> node "pc" relay through the fake database', 
     });
     var toPhone = await pc.send('torch', 'on', '', 8000);          // pc -> java
     await Promise.race([exit, new Promise((r) => setTimeout(r, 30000))]);
-  } finally { try { child.kill(); } catch (e) { /* already gone */ } }
+  } catch (e) { try { child.kill(); } catch (x) { /* gone */ } pc.stop(); await db.close(); throw e; }
+  finally { try { child.kill(); } catch (e) { /* already gone */ } }
+  try {
   assert.match(out, /JAVA_CONNECTED true/);
   assert.match(out, /JAVA_SEND true pc opened notepad/);          // java -> node -> answer
   assert.match(out, /JAVA_PING true/);
@@ -77,5 +79,5 @@ test('live: java "phone" client <-> node "pc" relay through the fake database', 
   assert.deepStrictEqual(toPhone, { ok: true, msg: 'java handled torch' });
   assert.deepStrictEqual(got, [{ type: 'open', arg: 'notepad', arg2: '' }]);
   assert.ok(!JSON.stringify(db.data).includes('notepad'));
-  pc.stop(); await db.close();
+  } finally { pc.stop(); await db.close(); }
 });
